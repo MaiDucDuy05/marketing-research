@@ -1,0 +1,18 @@
+{
+  "name": "ninhbinh-market-research-etl",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@turf/bbox": "^7.0.0",
+    "@turf/boolean-point-in-polygon": "^7.0.0",
+    "@turf/centroid": "^7.0.0",
+    "@turf/helpers": "^7.0.0",
+    "csv-parse": "^5.5.0",
+    "dotenv": "^16.4.5",
+    "osm-pbf-parser": "*",
+    "pg": "^8.13.0",
+    "through2": "*",
+    "xlsx": "^0.18.5"
+  }
+}
