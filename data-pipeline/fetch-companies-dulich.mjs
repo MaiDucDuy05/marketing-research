@@ -7,7 +7,10 @@ fs.mkdirSync(rawDir, { recursive: true });
 const CATEGORIES = [
   { cat: '1503', industry: 'Du lịch / Lữ hành', company_type: 'Doanh nghiệp lữ hành' },
   { cat: '1501', industry: 'Thương mại / Dịch vụ', company_type: 'Khách sạn / Lưu trú' },
+  { cat: '1502', industry: 'Thương mại / Dịch vụ', company_type: 'Nhà hàng / Ẩm thực' },
   { cat: '1504', industry: 'Logistics / Vận tải / Cảng', company_type: 'Doanh nghiệp vận tải' },
+  { cat: '1505', industry: 'Thương mại / Dịch vụ', company_type: 'Vui chơi / Giải trí' },
+  { cat: '1506', industry: 'Thương mại / Dịch vụ', company_type: 'Làm đẹp / Spa' },
   { cat: '1507', industry: 'Thương mại / Dịch vụ', company_type: 'Cơ sở sản xuất / Mua sắm' },
 ];
 
@@ -92,25 +95,21 @@ for (const { cat, industry, company_type } of CATEGORIES) {
   const cards = parseCards(html);
   console.log(`  Found ${cards.length} cards on ${url}`);
 
-  // Also check page links (?p= or /page/ etc.)
   const pageUrls = [...new Set([...html.matchAll(/href="(https:\/\/dulichninhbinh\.com\.vn\/(?:index\.php\/)?cat\/\d+[^"]+)"/gi)]
     .map((m) => m[1])
     .filter((u) => /\d+\/\d+|page=|p=/.test(u)))];
-  for (const pu of pageUrls.slice(0, 5)) {
+  for (const pu of pageUrls.slice(0, 8)) {
     try {
       const pr = await fetch(pu, { headers: { 'User-Agent': UA }, signal: AbortSignal.timeout(15000) });
       if (!pr.ok) continue;
-      const phtml = await pr.text();
-      cards.push(...parseCards(phtml));
-      await sleep(250);
+      cards.push(...parseCards(await pr.text()));
+      await sleep(200);
     } catch {}
   }
 
   for (const card of cards) {
     if (seenUrls.has(card.url)) continue;
     seenUrls.add(card.url);
-
-    // Filter out non-company infrastructure in transport (train stations, bus stations, articles)
     if (cat === '1504' && /^(Ga |Bến xe|Cầu |Cảng |Tuyến )/i.test(card.name)) continue;
     if (card.name.includes('–') && card.name.length > 55) continue;
 
@@ -131,7 +130,7 @@ for (const { cat, industry, company_type } of CATEGORIES) {
             website: fields.website || dfields.website,
           };
         }
-        await sleep(200);
+        await sleep(180);
       } catch {}
     }
 
