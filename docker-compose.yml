@@ -28,6 +28,14 @@ services:
     environment:
       PORT: 4000
       DATABASE_URL: postgresql://${POSTGRES_USER:-mr_user}:${POSTGRES_PASSWORD:-mr_pass}@postgres:5432/${POSTGRES_DB:-ninhbinh_mr}
+      WEMAP_TOKEN: ${VITE_WEMAP_TOKEN:-}
+      LLM_PROVIDER: ${LLM_PROVIDER:-}
+      AWS_REGION: ${AWS_REGION:-ap-southeast-1}
+      BEDROCK_API_KEY: ${BEDROCK_API_KEY:-}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      OPENAI_BASE_URL: ${OPENAI_BASE_URL:-}
+      LLM_MODEL: ${LLM_MODEL:-}
     ports:
       - "4000:4000"
 
