@@ -2829,6 +2829,37 @@ select {
 .id-badge.g { background: #d1fae5; color: #065f46; }
 .id-badge.a { background: #fef3c7; color: #92400e; }
 .id-badge.r { background: #ffe4e6; color: #9f1239; }
+.id-badge.b { background: #dbeafe; color: #1e40af; }
+.id-badge.s { background: #f1f5f9; color: #334155; }
+.id-tabs-bar { margin-bottom: 14px; overflow-x: auto; padding-bottom: 2px; }
+.id-kpi-row-6 { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 10px; margin-bottom: 14px; }
+.id-kpi-row-6 .id-kpi { padding: 13px 14px; }
+.id-kpi-row-6 .id-kpi b { font-size: 19px; }
+.id-link-btn { display: inline-flex; align-items: center; gap: 3px; border: none; background: transparent; color: #14532d; font-size: 12px; font-weight: 700; cursor: pointer; white-space: nowrap; }
+.id-link-btn:hover { text-decoration: underline; }
+.id-head-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.id-filter-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 10px 0 12px; }
+.id-search { display: inline-flex; align-items: center; gap: 6px; border: 1px solid #cbd5e1; background: #ffffff; border-radius: 8px; padding: 6px 10px; min-width: 220px; color: #64748b; }
+.id-search input { border: none; outline: none; background: transparent; font-size: 12px; color: #0f172a; width: 100%; }
+.id-select { border: 1px solid #cbd5e1; background: #ffffff; border-radius: 8px; padding: 7px 10px; font-size: 12px; color: #1e293b; cursor: pointer; }
+.id-filter-count { font-size: 11.5px; color: #64748b; margin-left: auto; }
+.id-strip-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 8px; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 10px; padding: 10px 14px; margin-bottom: 12px; }
+.id-strip-stats > div { display: flex; flex-direction: column; gap: 2px; }
+.id-strip-stats span { font-size: 10.5px; font-weight: 600; color: #64748b; text-transform: uppercase; letter-spacing: 0.03em; }
+.id-strip-stats b { font-size: 14.5px; font-weight: 800; color: #0f172a; font-variant-numeric: tabular-nums; }
+.id-cell-sub { font-size: 11px; color: #64748b; margin-top: 1px; }
+.id-cat-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin-top: 10px; padding-top: 10px; border-top: 1px solid #f1f5f9; }
+.id-cat-pill { background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 7px 9px; display: flex; flex-direction: column; gap: 2px; }
+.id-cat-pill b { font-size: 11.5px; color: #0f172a; }
+.id-cat-pill span { font-size: 10.5px; color: #64748b; }
+.id-seg-list-rich { display: flex; flex-direction: column; gap: 11px; margin-top: 4px; }
+.id-seg-card { display: flex; flex-direction: column; gap: 4px; }
+.id-seg-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px; color: #0f172a; }
+.id-seg-name { display: inline-flex; align-items: center; gap: 6px; }
+.id-seg-name .muted { font-size: 11px; color: #64748b; }
+.id-bar-bg { height: 7px; border-radius: 999px; background: #f1f5f9; overflow: hidden; }
+.id-bar-fill { height: 100%; border-radius: 999px; }
+.id-seg-sub { font-size: 11px; color: #0f766e; font-weight: 600; }
 .id-import-grid { display: grid; grid-template-columns: 1fr 1.15fr; gap: 22px; }
 .id-type-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .id-type-card { display: flex; align-items: center; gap: 8px; padding: 10px 12px; border-radius: 9px; border: 1px solid #cbd5e1; background: #fff; font-size: 12px; font-weight: 600; color: #334155; cursor: pointer; text-align: left; }
@@ -2850,7 +2881,9 @@ select {
 .id-map-row select { border: 1px solid #cbd5e1; border-radius: 7px; padding: 6px 8px; font-size: 12px; background: #fff; }
 .id-del-btn { display: inline-flex; align-items: center; gap: 4px; border: 1px solid #fda4af; background: #fff1f2; color: #be123c; border-radius: 6px; padding: 4px 8px; font-size: 11px; font-weight: 600; cursor: pointer; }
 .id-del-btn:hover { background: #ffe4e6; }
-@media (max-width: 1180px) { .id-kpi-row { grid-template-columns: repeat(2, 1fr); } .id-grid-2, .id-import-grid { grid-template-columns: 1fr; } }
+@media (max-width: 1280px) { .id-kpi-row-6 { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@media (max-width: 1180px) { .id-kpi-row { grid-template-columns: repeat(2, 1fr); } .id-grid-2, .id-import-grid, .id-cat-grid { grid-template-columns: 1fr; } }
+@media (max-width: 760px) { .id-kpi-row-6 { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 
 /* =====================================================================
    Standalone Internal Portal (/internal) — Auth Gate & Secure Workspace
