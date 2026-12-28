@@ -5,8 +5,10 @@ import {
   Building2,
   Database,
   Download,
+  GitCompareArrows,
   Layers,
   MapPin,
+  Megaphone,
   Printer,
   Search,
   Server,
@@ -44,6 +46,43 @@ interface AnalyticsPageProps {
   data: ChartsData;
   coastalData?: CoastalAnalytics | null;
   onSelectWardOnMap: (osmId: number) => void;
+  onSendToMarketing?: (tab: 'compare' | 'campaign', osmIds: number[]) => void;
+}
+
+type AnalyticsTab = 'overview' | 'people' | 'digital' | 'marine' | 'table' | 'all';
+
+const MPI_PRESETS: Array<{
+  id: string;
+  label: string;
+  weights: { pop: number; rwi: number; gap: number; road: number; digital: number; ntl: number; growth: number };
+}> = [
+  { id: 'balanced', label: 'Cân bằng', weights: { pop: 25, rwi: 25, gap: 20, road: 5, digital: 10, ntl: 10, growth: 5 } },
+  { id: 'fb', label: 'F&B giới trẻ', weights: { pop: 20, rwi: 18, gap: 22, road: 8, digital: 12, ntl: 12, growth: 8 } },
+  { id: 'retail', label: 'Bán lẻ cao cấp', weights: { pop: 18, rwi: 36, gap: 18, road: 6, digital: 10, ntl: 8, growth: 4 } },
+  { id: 'ecom', label: 'TMĐT & Giao vận', weights: { pop: 22, rwi: 18, gap: 10, road: 12, digital: 24, ntl: 6, growth: 8 } },
+  { id: 'b2b', label: 'B2B / KCN', weights: { pop: 12, rwi: 15, gap: 8, road: 15, digital: 10, ntl: 28, growth: 12 } },
+  { id: 'night', label: 'Kinh tế đêm', weights: { pop: 15, rwi: 20, gap: 12, road: 5, digital: 10, ntl: 30, growth: 8 } },
+];
+
+function pearsonR(xs: number[], ys: number[]): number | null {
+  const pairs: Array<[number, number]> = [];
+  for (let i = 0; i < xs.length; i++) {
+    if (Number.isFinite(xs[i]) && Number.isFinite(ys[i])) pairs.push([xs[i], ys[i]]);
+  }
+  if (pairs.length < 5) return null;
+  const n = pairs.length;
+  const mx = pairs.reduce((s, p) => s + p[0], 0) / n;
+  const my = pairs.reduce((s, p) => s + p[1], 0) / n;
+  let num = 0;
+  let dx = 0;
+  let dy = 0;
+  for (const [x, y] of pairs) {
+    num += (x - mx) * (y - my);
+    dx += (x - mx) * (x - mx);
+    dy += (y - my) * (y - my);
+  }
+  const den = Math.sqrt(dx * dy);
+  return den === 0 ? null : Number((num / den).toFixed(2));
 }
 
 const ROAD_LABELS: Record<string, string> = {
@@ -93,14 +132,21 @@ export default function AnalyticsPage({
   data,
   coastalData,
   onSelectWardOnMap,
+  onSendToMarketing,
 }: AnalyticsPageProps) {
+  const [subTab, setSubTab] = useState<AnalyticsTab>('overview');
   const [unitFilter, setUnitFilter] = useState<'all' | 'Phường' | 'Xã'>('all');
   const [poiCatFilter, setPoiCatFilter] = useState<string>('all');
   const [bizView, setBizView] = useState<'industry' | 'hubs'>('industry');
   const [climateHub, setClimateHub] = useState<string>('Hoa Lư (Trung tâm)');
   const [showWeights, setShowWeights] = useState(false);
-  const [weights, setWeights] = useState({ pop: 35, rwi: 35, gap: 20, road: 10 });
+  const [activePreset, setActivePreset] = useState('balanced');
+  const [weights, setWeights] = useState({ pop: 25, rwi: 25, gap: 20, road: 5, digital: 10, ntl: 10, growth: 5 });
   const [searchQ, setSearchQ] = useState('');
+  const [onlyWhiteSpace, setOnlyWhiteSpace] = useState(false);
+  const [onlyIndustrial, setOnlyIndustrial] = useState(false);
+  const [minRwiFilter, setMinRwiFilter] = useState<number>(0);
+  const [selectedIds, setSelectedIds] = useState<number[]>([]);
   const [sortCol, setSortCol] = useState<
     'mpi' | 'population' | 'rwi' | 'poiPer10k' | 'companies' | 'roadPerKm2'
   >('mpi');
@@ -133,16 +179,32 @@ export default function AnalyticsPage({
     const spanRwi = Math.max(0.01, Math.max(...base.map((w) => w.rwi)) - minRwi);
     const maxSat = Math.max(1, ...base.map((w) => w.poiPer10k));
     const maxRoad = Math.max(1, ...base.map((w) => w.roadPerKm2));
-    const wSum = Math.max(1, weights.pop + weights.rwi + weights.gap + weights.road);
+    const maxDig = Math.max(1, ...base.map((w) => Number(w.digital_score || 0)));
+    const maxNtl = Math.max(1, ...base.map((w) => Number(w.ntl_mean_2025 || 0)));
+    const minGr = Math.min(...base.map((w) => Number(w.pop_growth_25_30_pct || 0)));
+    const spanGr = Math.max(0.01, Math.max(...base.map((w) => Number(w.pop_growth_25_30_pct || 0))) - minGr);
+    const wSum = Math.max(
+      1,
+      weights.pop + weights.rwi + weights.gap + weights.road + weights.digital + weights.ntl + weights.growth
+    );
 
     return filtered.map((w) => {
       const pNorm = (w.population || 0) / maxPop;
       const rNorm = (w.rwi - minRwi) / spanRwi;
       const gapNorm = 1 - Math.min(1, w.poiPer10k / maxSat);
       const rdNorm = Math.min(1, w.roadPerKm2 / maxRoad);
+      const digNorm = Number(w.digital_score || 0) / maxDig;
+      const ntlNorm = Number(w.ntl_mean_2025 || 0) / maxNtl;
+      const grNorm = (Number(w.pop_growth_25_30_pct || 0) - minGr) / spanGr;
       const mpi = Number(
         (
-          ((pNorm * weights.pop + rNorm * weights.rwi + gapNorm * weights.gap + rdNorm * weights.road) /
+          ((pNorm * weights.pop +
+            rNorm * weights.rwi +
+            gapNorm * weights.gap +
+            rdNorm * weights.road +
+            digNorm * weights.digital +
+            ntlNorm * weights.ntl +
+            grNorm * weights.growth) /
             wSum) *
           100
         ).toFixed(1)
@@ -250,9 +312,13 @@ export default function AnalyticsPage({
 
   const tableRows = useMemo(() => {
     const q = searchQ.trim().toLowerCase();
-    const list = q
-      ? enrichedWards.filter((w) => w.name.toLowerCase().includes(q))
-      : [...enrichedWards];
+    const list = enrichedWards.filter((w) => {
+      if (q && !w.name.toLowerCase().includes(q)) return false;
+      if (onlyWhiteSpace && !(w.rwi >= medRwi && w.poiPer10k <= medSat)) return false;
+      if (onlyIndustrial && Number(w.industrial_area_ha || 0) <= 0) return false;
+      if (minRwiFilter > 0 && w.rwi < minRwiFilter) return false;
+      return true;
+    });
     list.sort((a, b) => {
       if (sortCol === 'population') return (b.population || 0) - (a.population || 0);
       if (sortCol === 'rwi') return b.rwi - a.rwi;
@@ -262,7 +328,48 @@ export default function AnalyticsPage({
       return b.mpi - a.mpi;
     });
     return list;
-  }, [enrichedWards, searchQ, sortCol]);
+  }, [enrichedWards, searchQ, sortCol, onlyWhiteSpace, onlyIndustrial, minRwiFilter, medRwi, medSat]);
+
+  const toggleSelectWard = (osmId: number) => {
+    setSelectedIds((prev) =>
+      prev.includes(osmId) ? prev.filter((id) => id !== osmId) : [...prev, osmId].slice(-12)
+    );
+  };
+
+  // Market Concentration CR5 (share held by Top 5 wards in active filter)
+  const cr5Stats = useMemo(() => {
+    const shareOf = (getter: (w: any) => number) => {
+      const vals = enrichedWards.map(getter).sort((a, b) => b - a);
+      const total = vals.reduce((s, v) => s + v, 0);
+      const top5 = vals.slice(0, 5).reduce((s, v) => s + v, 0);
+      return total > 0 ? Number(((top5 / total) * 100).toFixed(1)) : 0;
+    };
+    return {
+      pop: shareOf((w) => Number(w.population || 0)),
+      poi: shareOf((w) => Number(w.catPois || 0)),
+      comp: shareOf((w) => Number(w.company_count || 0)),
+      ind: shareOf((w) => Number(w.industrial_area_ha || 0)),
+    };
+  }, [enrichedWards]);
+
+  // Pearson correlation matrix across key marketing indicators
+  const corrMatrix = useMemo(() => {
+    const metrics = [
+      { key: 'rwi', label: 'Sức mua RWI', vals: enrichedWards.map((w) => w.rwi) },
+      { key: 'dig', label: 'Digital Ookla', vals: enrichedWards.map((w) => Number(w.digital_score ?? NaN)) },
+      { key: 'ntl', label: 'Ánh sáng đêm', vals: enrichedWards.map((w) => Number(w.ntl_mean_2025 ?? NaN)) },
+      { key: 'sat', label: 'Mật độ PoI', vals: enrichedWards.map((w) => w.poiPer10k) },
+      { key: 'pop', label: 'Dân số', vals: enrichedWards.map((w) => Number(w.population || 0)) },
+    ];
+    return {
+      metrics,
+      rows: metrics.map((rowM) => ({
+        key: rowM.key,
+        label: rowM.label,
+        cells: metrics.map((colM) => (rowM.key === colM.key ? 1 : pearsonR(rowM.vals, colM.vals))),
+      })),
+    };
+  }, [enrichedWards]);
 
   const exportCsv = () => {
     const header = [
@@ -416,6 +523,182 @@ export default function AnalyticsPage({
   );
   const maxCellW = Math.max(1, Number(topCellWards[0]?.cell_tower_count || 1));
 
+  // Shared 129-ward explorer table (reused in #analytics table tab and #data)
+  const wardTableSection = (
+    <section className="bento-card" style={{ marginTop: mode === 'analytics' && subTab === 'all' ? 16 : 0 }}>
+      <div className="bcard-head">
+        <div>
+          <h2 className="bcard-title">
+            <MapPin size={15} style={{ verticalAlign: 'middle', marginRight: 5 }} />
+            Bảng chỉ số Thị trường ({tableRows.length} đơn vị)
+          </h2>
+          <p className="bcard-desc">
+            Click tiêu đề cột để sắp xếp • Tích chọn địa bàn để so sánh hoặc lập kế hoạch Ads • Click tên dòng để mở trên bản đồ.
+          </p>
+        </div>
+        <div className="id-head-actions no-print">
+          <div className="search-wrap" style={{ width: 210 }}>
+            <Search size={13} className="search-icon" />
+            <input
+              className="text-input"
+              placeholder="Tìm tên xã, phường..."
+              value={searchQ}
+              onChange={(e) => setSearchQ(e.target.value)}
+            />
+          </div>
+          <select
+            className="id-select"
+            value={minRwiFilter}
+            onChange={(e) => setMinRwiFilter(Number(e.target.value))}
+          >
+            <option value={0}>Mọi mức RWI</option>
+            <option value={0.3}>RWI ≥ 0,3</option>
+            <option value={0.5}>RWI ≥ 0,5</option>
+            <option value={0.7}>RWI ≥ 0,7</option>
+          </select>
+          <button
+            type="button"
+            className={`btn-ghost sm ${onlyWhiteSpace ? 'active' : ''}`}
+            onClick={() => setOnlyWhiteSpace((v) => !v)}
+          >
+            White Space
+          </button>
+          <button
+            type="button"
+            className={`btn-ghost sm ${onlyIndustrial ? 'active' : ''}`}
+            onClick={() => setOnlyIndustrial((v) => !v)}
+          >
+            Có KCN
+          </button>
+        </div>
+      </div>
+
+      {selectedIds.length > 0 && onSendToMarketing && (
+        <div className="an-select-bar no-print">
+          <span>Đã chọn <b>{selectedIds.length}</b> xã/phường</span>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            <button
+              type="button"
+              className="id-btn"
+              onClick={() => onSendToMarketing('compare', selectedIds.slice(0, 4))}
+            >
+              <GitCompareArrows size={13} /> So sánh Radar ({Math.min(4, selectedIds.length)})
+            </button>
+            <button
+              type="button"
+              className="id-btn primary"
+              onClick={() => onSendToMarketing('campaign', selectedIds)}
+            >
+              <Megaphone size={13} /> Lập kế hoạch Ads ({selectedIds.length})
+            </button>
+            <button type="button" className="id-btn" onClick={() => setSelectedIds([])}>
+              Bỏ chọn
+            </button>
+          </div>
+        </div>
+      )}
+
+      <div className="data-table-wrap">
+        <table className="bi-table tabular">
+          <thead>
+            <tr>
+              <th style={{ width: 28 }} className="no-print" />
+              <th>#</th>
+              <th>Đơn vị hành chính</th>
+              <th>Loại</th>
+              <th className="sortable" onClick={() => setSortCol('population')}>
+                Dân số {sortCol === 'population' ? '↓' : ''}
+              </th>
+              <th>Diện tích</th>
+              <th className="sortable" onClick={() => setSortCol('rwi')}>
+                Sức mua RWI {sortCol === 'rwi' ? '↓' : ''}
+              </th>
+              <th>PoI</th>
+              <th className="sortable" onClick={() => setSortCol('poiPer10k')}>
+                PoI/10k dân {sortCol === 'poiPer10k' ? '↓' : ''}
+              </th>
+              <th className="sortable" onClick={() => setSortCol('companies')}>
+                Doanh nghiệp {sortCol === 'companies' ? '↓' : ''}
+              </th>
+              <th className="sortable" onClick={() => setSortCol('roadPerKm2')}>
+                Đường/km² {sortCol === 'roadPerKm2' ? '↓' : ''}
+              </th>
+              <th>Digital</th>
+              <th>Tăng 25–30</th>
+              <th>Đất XD</th>
+              <th>KCN</th>
+              <th>Đêm 2025</th>
+              <th>Đêm +%</th>
+              <th>BTS</th>
+              <th className="sortable" onClick={() => setSortCol('mpi')}>
+                MPI {sortCol === 'mpi' ? '↓' : ''}
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            {tableRows.map((w, i) => {
+              const isWs = w.rwi >= medRwi && w.poiPer10k <= medSat;
+              const checked = selectedIds.includes(w.osm_id);
+              return (
+                <tr key={w.osm_id} onClick={() => onSelectWardOnMap(Number(w.osm_id))}>
+                  <td
+                    className="no-print"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      toggleSelectWard(w.osm_id);
+                    }}
+                  >
+                    <input type="checkbox" checked={checked} readOnly />
+                  </td>
+                  <td style={{ color: '#94a3b8' }}>{i + 1}</td>
+                  <td>
+                    <b style={{ color: '#0f172a' }}>{w.name}</b>{' '}
+                    {isWs && <span className="bkpi-tag green" style={{ marginLeft: 4 }}>White Space</span>}
+                  </td>
+                  <td>
+                    <span className={`unit-tag ${w.unit_type === 'Phường' ? 'urban' : 'rural'}`}>
+                      {w.unit_type}
+                    </span>
+                  </td>
+                  <td>{fmt(w.population)}</td>
+                  <td>{w.area_km2} km²</td>
+                  <td><b>{w.rwi.toFixed(3)}</b></td>
+                  <td>{fmt(w.catPois)}</td>
+                  <td>{w.poiPer10k}</td>
+                  <td>{fmt(w.company_count)}</td>
+                  <td>{w.roadPerKm2}</td>
+                  <td>{w.digital_score != null ? `${Number(w.digital_score).toFixed(0)}đ` : '—'}</td>
+                  <td style={{ color: '#0f766e' }}>
+                    {w.pop_growth_25_30_pct != null ? `+${Number(w.pop_growth_25_30_pct).toFixed(1)}%` : '—'}
+                  </td>
+                  <td>{w.lc_built_pct != null ? `${w.lc_built_pct}%` : '—'}</td>
+                  <td>{Number(w.industrial_area_ha || 0) > 0 ? `${w.industrial_area_ha}ha` : '—'}</td>
+                  <td>{w.ntl_mean_2025 != null ? `${Number(w.ntl_mean_2025).toFixed(1)}` : '—'}</td>
+                  <td style={{ color: '#c2410c' }}>
+                    {w.ntl_growth_22_25_pct != null ? `${Number(w.ntl_growth_22_25_pct) >= 0 ? '+' : ''}${Number(w.ntl_growth_22_25_pct).toFixed(0)}%` : '—'}
+                  </td>
+                  <td>{Number(w.cell_tower_count || 0) > 0 ? w.cell_tower_count : '—'}</td>
+                  <td>
+                    <div className="mpi-cell">
+                      <div className="mpi-bar">
+                        <div style={{ width: `${w.mpi}%` }} />
+                      </div>
+                      <b>{w.mpi}</b>
+                    </div>
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  );
+
+  const topGrowthInsight = topGrowthWards[0];
+  const topNtlInsight = topNtlGrowth[0];
+  const topWsInsight = whiteSpaceWards[0];
+
   return (
     <div className="page-scroll">
       <div className="page-container">
@@ -491,20 +774,40 @@ export default function AnalyticsPage({
           </div>
         </div>
 
-        {/* Collapsible MPI Weights Drawer */}
+        {/* Collapsible MPI Weights Drawer (v2: 7 factors + 6 presets) */}
         {showWeights && (
           <div className="weights-drawer">
-            <div className="weights-note">
-              <b>Tùy chỉnh công thức MPI (0–100):</b> Điều chỉnh tỷ trọng giữa quy mô cầu, mức sống,
-              độ bỏ ngỏ thị trường và hạ tầng tiếp cận.
+            <div className="weights-note" style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
+              <span>
+                <b>MPI v2 (0–100):</b> Kết hợp 7 biến (dân số, sức mua, dư địa PoI, hạ tầng đường, tốc độ mạng, ánh sáng đêm &amp; tăng trưởng dân).
+              </span>
+              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                {MPI_PRESETS.map((p) => (
+                  <button
+                    key={p.id}
+                    type="button"
+                    className={`trade-pill ${activePreset === p.id ? 'active' : ''}`}
+                    style={{ flex: 'none', padding: '4px 10px' }}
+                    onClick={() => {
+                      setActivePreset(p.id);
+                      setWeights(p.weights);
+                    }}
+                  >
+                    {p.label}
+                  </button>
+                ))}
+              </div>
             </div>
-            <div className="weights-grid">
+            <div className="weights-grid" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))' }}>
               {(
                 [
                   ['pop', 'Quy mô dân số'],
                   ['rwi', 'Sức mua RWI'],
                   ['gap', 'Khoảng trống PoI'],
                   ['road', 'Hạ tầng đường'],
+                  ['digital', 'Digital Ookla'],
+                  ['ntl', 'Ánh sáng đêm'],
+                  ['growth', 'Tăng dân 25–30'],
                 ] as const
               ).map(([k, lbl]) => (
                 <div key={k} className="weight-col">
@@ -516,14 +819,15 @@ export default function AnalyticsPage({
                     type="range"
                     className="slider"
                     min={0}
-                    max={80}
-                    step={5}
+                    max={60}
+                    step={2}
                     value={weights[k]}
-                    onChange={(e) =>
-                      setWeights((prev) => ({ ...prev, [k]: Number(e.target.value) }))
-                    }
+                    onChange={(e) => {
+                      setActivePreset('custom');
+                      setWeights((prev) => ({ ...prev, [k]: Number(e.target.value) }));
+                    }}
                     style={{
-                      background: `linear-gradient(90deg, #2563eb ${(weights[k] / 80) * 100}%, #e2e8f0 ${(weights[k] / 80) * 100}%)`,
+                      background: `linear-gradient(90deg, #14532d ${(weights[k] / 60) * 100}%, #e2e8f0 ${(weights[k] / 60) * 100}%)`,
                     }}
                   />
                 </div>
@@ -534,8 +838,35 @@ export default function AnalyticsPage({
 
         {mode === 'analytics' ? (
           <>
-            {/* Executive KPI Row */}
-            <div className="bento-kpis tabular">
+            {/* Thematic Sticky Sub-Tabs */}
+            <div className="id-tabs-bar no-print" style={{ marginBottom: 14 }}>
+              <div className="id-tabs">
+                {(
+                  [
+                    ['overview', 'Cơ hội & MPI'],
+                    ['people', 'Dân cư & Sức mua'],
+                    ['digital', 'Hạ tầng số & Đêm'],
+                    ['marine', 'Biển & Khí hậu'],
+                    ['table', `Bảng 129 xã (${tableRows.length})`],
+                    ['all', 'Xem tất cả'],
+                  ] as const
+                ).map(([id, label]) => (
+                  <button
+                    key={id}
+                    type="button"
+                    className={`id-tab ${subTab === id ? 'active' : ''}`}
+                    onClick={() => setSubTab(id)}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {(subTab === 'overview' || subTab === 'all') && (
+              <>
+                {/* Executive KPI Row */}
+                <div className="bento-kpis tabular">
               <div className="bkpi">
                 <div className="bkpi-head">
                   <span>Quy mô dân số</span>
@@ -573,11 +904,35 @@ export default function AnalyticsPage({
                   <Building2 size={15} color="#64748b" />
                 </div>
                 <div className="bkpi-val">{fmt(totalComps)}</div>
-                <div className="bkpi-foot">
-                  <span className="bkpi-tag blue">73% ở Phường</span> 100% có tọa độ chính xác
+                  <div className="bkpi-foot">
+                    <span className="bkpi-tag blue">73% ở Phường</span> 100% có tọa độ chính xác
+                  </div>
                 </div>
               </div>
-            </div>
+
+                {/* Auto Executive Insights */}
+                <div className="an-insight-strip">
+                  <div className="an-insight-item">
+                    <span>Vùng White Space #1</span>
+                    <b>{topWsInsight ? topWsInsight.name : '—'}</b>
+                    <small>{topWsInsight ? `RWI ${topWsInsight.rwi.toFixed(2)} • ${topWsInsight.poiPer10k} PoI/10k` : 'Đổi bộ lọc để xem'}</small>
+                  </div>
+                  <div className="an-insight-item">
+                    <span>Kinh tế đêm tăng nhanh nhất</span>
+                    <b>{topNtlInsight ? topNtlInsight.name : '—'}</b>
+                    <small>{topNtlInsight ? `+${Number(topNtlInsight.ntl_growth_22_25_pct).toFixed(1)}% (2022→2025)` : '—'}</small>
+                  </div>
+                  <div className="an-insight-item">
+                    <span>Tăng dân dự báo 2025→2030</span>
+                    <b>{topGrowthInsight ? topGrowthInsight.name : '—'}</b>
+                    <small>{topGrowthInsight ? `+${Number(topGrowthInsight.pop_growth_25_30_pct).toFixed(1)}%` : '—'}</small>
+                  </div>
+                  <div className="an-insight-item">
+                    <span>Độ tập trung Top 5 (CR5)</span>
+                    <b>{cr5Stats.poi}% PoI • {cr5Stats.comp}% DN</b>
+                    <small>Dân số {cr5Stats.pop}% • KCN {cr5Stats.ind}%</small>
+                  </div>
+                </div>
 
             {/* Bento Row 1: Hero White Space Matrix (8) + Priority Leaderboard (4) */}
             <div className="bento-12">
@@ -732,6 +1087,26 @@ export default function AnalyticsPage({
                     <div className="empty-state">Không có đơn vị khớp bộ lọc hiện tại.</div>
                   )}
                 </div>
+                {onSendToMarketing && whiteSpaceWards.length > 0 && (
+                  <div style={{ display: 'flex', gap: 6, marginTop: 10 }} className="no-print">
+                    <button
+                      type="button"
+                      className="id-btn"
+                      style={{ flex: 1, justifyContent: 'center', fontSize: 11.5 }}
+                      onClick={() => onSendToMarketing('compare', whiteSpaceWards.slice(0, 4).map((w) => w.osm_id))}
+                    >
+                      <GitCompareArrows size={12} /> So sánh Top 4
+                    </button>
+                    <button
+                      type="button"
+                      className="id-btn primary"
+                      style={{ flex: 1, justifyContent: 'center', fontSize: 11.5 }}
+                      onClick={() => onSendToMarketing('campaign', whiteSpaceWards.slice(0, 6).map((w) => w.osm_id))}
+                    >
+                      <Megaphone size={12} /> Gửi Top 6 Ads
+                    </button>
+                  </div>
+                )}
               </section>
             </div>
 
@@ -847,6 +1222,83 @@ export default function AnalyticsPage({
               </section>
             </div>
 
+                {/* CR5 Market Concentration & Pearson Correlation Matrix */}
+                <div className="bento-12" style={{ marginTop: 16 }}>
+                  <section className="bento-card span-5">
+                    <div className="bcard-head">
+                      <div>
+                        <h2 className="bcard-title">Độ tập trung Thị trường (CR5 — Top 5 xã/phường)</h2>
+                        <p className="bcard-desc">Cho thấy nguồn lực thị trường đang dồn vào lõi đô thị mạnh đến mức nào.</p>
+                      </div>
+                    </div>
+                    <div className="clean-bars-1col tabular">
+                      {[
+                        { label: 'Dân số toàn vùng', val: cr5Stats.pop, color: '#2563eb' },
+                        { label: 'Nguồn cung PoI', val: cr5Stats.poi, color: '#059669' },
+                        { label: 'Doanh nghiệp định vị', val: cr5Stats.comp, color: '#7c3aed' },
+                        { label: 'Diện tích KCN / Nhà máy', val: cr5Stats.ind, color: '#d97706' },
+                      ].map((row) => (
+                        <div key={row.label} className="hbar-static">
+                          <div className="hbar-meta">
+                            <span>{row.label}</span>
+                            <b>{row.val}% <em>tại Top 5</em></b>
+                          </div>
+                          <div className="hbar-track">
+                            <div className="hbar-fill" style={{ width: `${Math.min(100, row.val)}%`, background: row.color }} />
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </section>
+
+                  <section className="bento-card span-7">
+                    <div className="bcard-head">
+                      <div>
+                        <h2 className="bcard-title">Ma trận Tương quan Pearson (r)</h2>
+                        <p className="bcard-desc">Đo mức liên hệ tuyến tính giữa các chỉ số (−1 đến +1) trên {enrichedWards.length} địa bàn.</p>
+                      </div>
+                    </div>
+                    <div className="data-table-wrap">
+                      <table className="corr-table tabular">
+                        <thead>
+                          <tr>
+                            <th />
+                            {corrMatrix.metrics.map((m) => (
+                              <th key={m.key}>{m.label}</th>
+                            ))}
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {corrMatrix.rows.map((row) => (
+                            <tr key={row.key}>
+                              <td className="corr-lbl">{row.label}</td>
+                              {row.cells.map((v, ci) => {
+                                const abs = v == null ? 0 : Math.abs(v);
+                                const bg =
+                                  v == null
+                                    ? '#f8fafc'
+                                    : v >= 0
+                                    ? `rgba(20, 83, 45, ${0.08 + abs * 0.62})`
+                                    : `rgba(190, 18, 60, ${0.08 + abs * 0.55})`;
+                                const fg = v != null && abs >= 0.55 ? '#ffffff' : '#0f172a';
+                                return (
+                                  <td key={ci} style={{ background: bg, color: fg }}>
+                                    {v == null ? '—' : v.toFixed(2)}
+                                  </td>
+                                );
+                              })}
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </section>
+                </div>
+              </>
+            )}
+
+            {(subTab === 'people' || subTab === 'all') && (
+              <>
             {/* Bento Row 3: Urban vs Rural (5) + Clean PoI Ranking List (7) */}
             <div className="bento-12">
               <section className="bento-card span-5">
@@ -1075,7 +1527,11 @@ export default function AnalyticsPage({
                 </div>
               </section>
             </div>
+              </>
+            )}
 
+            {(subTab === 'digital' || subTab === 'all') && (
+              <>
             {/* Bento Row 5: Road Infrastructure full-width */}
             <section className="bento-card">
               <div className="bcard-head">
@@ -1267,7 +1723,11 @@ export default function AnalyticsPage({
                 </div>
               </section>
             </div>
+              </>
+            )}
 
+            {(subTab === 'marine' || subTab === 'all') && (
+              <>
             {/* Bento Row 7: Land Cover & Industrial Parks (6) + Climate Seasonality (6) */}
             <div className="bento-12" style={{ marginTop: 16 }}>
               <section className="bento-card span-6">
@@ -1356,7 +1816,11 @@ export default function AnalyticsPage({
                 </div>
               </section>
             </div>
+              </>
+            )}
 
+            {(subTab === 'digital' || subTab === 'all') && (
+              <>
             {/* Bento Row 8: Nighttime Lights Economic Activity (NASA VIIRS Black Marble VNP46A4) */}
             {ntl && (
               <div className="bento-12" style={{ marginTop: 16 }}>
@@ -1516,7 +1980,11 @@ export default function AnalyticsPage({
                 </section>
               </div>
             )}
+              </>
+            )}
 
+            {(subTab === 'marine' || subTab === 'all') && (
+              <>
             {/* Bento Row 10: Kinh tế Biển & Vùng Ven Biển (Nhóm A & B: OSM Coastal + Open-Meteo Marine + GFW AIS + Copernicus Ocean) */}
             {coastalData && (
               <div style={{ marginTop: 18 }}>
@@ -1696,6 +2164,10 @@ export default function AnalyticsPage({
                 </div>
               </div>
             )}
+              </>
+            )}
+
+            {(subTab === 'table' || subTab === 'all') && wardTableSection}
           </>
         ) : (
           <>
@@ -1761,112 +2233,7 @@ export default function AnalyticsPage({
             </section>
 
             {/* Full-page 129-Ward Explorer Table */}
-            <section className="bento-card">
-              <div className="bcard-head">
-                <div>
-                  <h2 className="bcard-title">
-                    <MapPin size={15} style={{ verticalAlign: 'middle', marginRight: 5 }} />
-                    Bảng chỉ số Thị trường ({tableRows.length} đơn vị)
-                  </h2>
-                  <p className="bcard-desc">
-                    Click tiêu đề cột để sắp xếp • Click một dòng để mở địa bàn ngay trên bản đồ WeMap.
-                  </p>
-                </div>
-                <div className="search-wrap" style={{ width: 250 }}>
-                  <Search size={13} className="search-icon" />
-                  <input
-                    className="text-input"
-                    placeholder="Tìm tên xã, phường..."
-                    value={searchQ}
-                    onChange={(e) => setSearchQ(e.target.value)}
-                  />
-                </div>
-              </div>
-
-              <div className="data-table-wrap">
-                <table className="bi-table tabular">
-                  <thead>
-                    <tr>
-                      <th>#</th>
-                      <th>Đơn vị hành chính</th>
-                      <th>Loại</th>
-                      <th className="sortable" onClick={() => setSortCol('population')}>
-                        Dân số {sortCol === 'population' ? '↓' : ''}
-                      </th>
-                      <th>Diện tích</th>
-                      <th className="sortable" onClick={() => setSortCol('rwi')}>
-                        Sức mua RWI {sortCol === 'rwi' ? '↓' : ''}
-                      </th>
-                      <th>PoI</th>
-                      <th className="sortable" onClick={() => setSortCol('poiPer10k')}>
-                        PoI/10k dân {sortCol === 'poiPer10k' ? '↓' : ''}
-                      </th>
-                      <th className="sortable" onClick={() => setSortCol('companies')}>
-                        Doanh nghiệp {sortCol === 'companies' ? '↓' : ''}
-                      </th>
-                      <th className="sortable" onClick={() => setSortCol('roadPerKm2')}>
-                        Đường/km² {sortCol === 'roadPerKm2' ? '↓' : ''}
-                      </th>
-                      <th>Digital</th>
-                      <th>Tăng 25–30</th>
-                      <th>Đất XD</th>
-                      <th>KCN</th>
-                      <th>Đêm 2025</th>
-                      <th>Đêm +%</th>
-                      <th>BTS</th>
-                      <th className="sortable" onClick={() => setSortCol('mpi')}>
-                        MPI {sortCol === 'mpi' ? '↓' : ''}
-                      </th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {tableRows.map((w, i) => {
-                      const isWs = w.rwi >= medRwi && w.poiPer10k <= medSat;
-                      return (
-                        <tr key={w.osm_id} onClick={() => onSelectWardOnMap(Number(w.osm_id))}>
-                          <td style={{ color: '#94a3b8' }}>{i + 1}</td>
-                          <td>
-                            <b style={{ color: '#0f172a' }}>{w.name}</b>{' '}
-                            {isWs && <span className="bkpi-tag green" style={{ marginLeft: 4 }}>White Space</span>}
-                          </td>
-                          <td>
-                            <span className={`unit-tag ${w.unit_type === 'Phường' ? 'urban' : 'rural'}`}>
-                              {w.unit_type}
-                            </span>
-                          </td>
-                          <td>{fmt(w.population)}</td>
-                          <td>{w.area_km2} km²</td>
-                          <td><b>{w.rwi.toFixed(3)}</b></td>
-                          <td>{fmt(w.catPois)}</td>
-                          <td>{w.poiPer10k}</td>
-                          <td>{fmt(w.company_count)}</td>
-                          <td>{w.roadPerKm2}</td>
-                          <td>{w.digital_score != null ? `${Number(w.digital_score).toFixed(0)}đ` : '—'}</td>
-                          <td style={{ color: '#0f766e' }}>
-                            {w.pop_growth_25_30_pct != null ? `+${Number(w.pop_growth_25_30_pct).toFixed(1)}%` : '—'}
-                          </td>
-                          <td>{w.lc_built_pct != null ? `${w.lc_built_pct}%` : '—'}</td>
-                          <td>{Number(w.industrial_area_ha || 0) > 0 ? `${w.industrial_area_ha}ha` : '—'}</td>
-                          <td>{w.ntl_mean_2025 != null ? `${Number(w.ntl_mean_2025).toFixed(1)}` : '—'}</td>
-                          <td style={{ color: '#c2410c' }}>
-                            {w.ntl_growth_22_25_pct != null ? `${Number(w.ntl_growth_22_25_pct) >= 0 ? '+' : ''}${Number(w.ntl_growth_22_25_pct).toFixed(0)}%` : '—'}
-                          </td>
-                          <td>{Number(w.cell_tower_count || 0) > 0 ? w.cell_tower_count : '—'}</td>
-                          <td>
-                            <div className="mpi-cell">
-                              <div className="mpi-bar">
-                                <div style={{ width: `${w.mpi}%` }} />
-                              </div>
-                              <b>{w.mpi}</b>
-                            </div>
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
-            </section>
+            {wardTableSection}
           </>
         )}
       </div>
