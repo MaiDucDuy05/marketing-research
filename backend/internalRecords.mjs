@@ -459,7 +459,7 @@ export async function runDemoSeed(pool) {
   }
 }
 
-export function registerInternalRoutes(app, pool, requireAuth) {
+export function registerInternalRoutes(app, pool, requireAuth, requireAdmin = requireAuth) {
   if (typeof requireAuth === 'function') {
     app.use('/api/internal', requireAuth);
   }
@@ -493,7 +493,7 @@ export function registerInternalRoutes(app, pool, requireAuth) {
   });
 
   // Delete / rollback an import batch
-  app.delete('/api/internal/batches/:id', async (req, res) => {
+  app.delete('/api/internal/batches/:id', requireAdmin, async (req, res) => {
     const id = Number(req.params.id);
     if (!Number.isInteger(id)) return res.status(400).json({ error: 'ID đợt nạp không hợp lệ.' });
     try {
@@ -506,7 +506,7 @@ export function registerInternalRoutes(app, pool, requireAuth) {
   });
 
   // Seed realistic simulated demo dataset (clearly flagged is_demo = true)
-  app.post('/api/internal/seed-demo', async (_req, res) => {
+  app.post('/api/internal/seed-demo', requireAdmin, async (_req, res) => {
     try {
       const result = await runDemoSeed(pool);
       res.json(result);
@@ -516,7 +516,7 @@ export function registerInternalRoutes(app, pool, requireAuth) {
   });
 
   // Import CSV text or pre-parsed rows into a dataset table
-  app.post('/api/internal/import', async (req, res) => {
+  app.post('/api/internal/import', requireAdmin, async (req, res) => {
     const datasetType = String(req.body?.dataset_type || '');
     if (!DATASET_TYPES.includes(datasetType)) {
       return res.status(400).json({ error: 'dataset_type phải là stores | sales | inventory | customers.' });

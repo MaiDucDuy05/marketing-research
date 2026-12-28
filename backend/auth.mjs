@@ -205,6 +205,24 @@ export function requireInternalAuth(req, res, next) {
   return next();
 }
 
+export function requireInternalAdmin(req, res, next) {
+  const user = getInternalUserFromReq(req);
+  if (!user) {
+    return res.status(401).json({
+      error: 'Cần đăng nhập Cổng Dữ liệu nội bộ để truy cập tài nguyên này.',
+      code: 'AUTH_REQUIRED',
+    });
+  }
+  if (user.role !== 'admin') {
+    return res.status(403).json({
+      error: 'Tài khoản này chỉ có quyền xem (Viewer), không được phép thay đổi dữ liệu.',
+      code: 'ADMIN_REQUIRED',
+    });
+  }
+  req.internalUser = user;
+  return next();
+}
+
 export function registerAuthRoutes(app, pool) {
   app.get('/api/auth/me', (req, res) => {
     const user = getInternalUserFromReq(req);
@@ -259,5 +277,62 @@ export function registerAuthRoutes(app, pool) {
   app.post('/api/auth/logout', (req, res) => {
     clearSessionCookie(req, res);
     return res.json({ ok: true });
+  });
+
+  // Admin-only team account management (RBAC: admin | viewer)
+  app.get('/api/auth/users', requireInternalAdmin, async (_req, res) => {
+    try {
+      const { rows } = await pool.query(
+        `SELECT id, username, display_name, role, created_at FROM internal_users ORDER BY id ASC`
+      );
+      res.json({ users: rows });
+    } catch (err) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  app.post('/api/auth/users', requireInternalAdmin, async (req, res) => {
+    try {
+      const username = String(req.body?.username || '').trim();
+      const displayName = String(req.body?.display_name || username).trim();
+      const password = String(req.body?.password || '');
+      const role = req.body?.role === 'admin' ? 'admin' : 'viewer';
+
+      if (!/^[a-zA-Z0-9._-]{3,32}$/.test(username)) {
+        return res.status(400).json({ error: 'Tên đăng nhập phải dài 3–32 ký tự (chữ, số, ., _, -).' });
+      }
+      if (password.length < 6) {
+        return res.status(400).json({ error: 'Mật khẩu tối thiểu 6 ký tự.' });
+      }
+
+      const { rows } = await pool.query(
+        `INSERT INTO internal_users (username, password_hash, display_name, role)
+         VALUES ($1, $2, $3, $4)
+         RETURNING id, username, display_name, role, created_at`,
+        [username, hashPassword(password), displayName || username, role]
+      );
+      res.status(201).json({ user: rows[0] });
+    } catch (err) {
+      if (err.code === '23505') {
+        return res.status(409).json({ error: 'Tên đăng nhập đã tồn tại.' });
+      }
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  app.delete('/api/auth/users/:id', requireInternalAdmin, async (req, res) => {
+    try {
+      const id = Number(req.params.id);
+      if (!Number.isFinite(id)) return res.status(400).json({ error: 'ID tài khoản không hợp lệ.' });
+      const existing = await pool.query(`SELECT username FROM internal_users WHERE id = $1`, [id]);
+      if (existing.rows.length === 0) return res.status(404).json({ error: 'Không tìm thấy tài khoản.' });
+      if (existing.rows[0].username === req.internalUser.username) {
+        return res.status(400).json({ error: 'Không thể tự xóa tài khoản đang đăng nhập.' });
+      }
+      await pool.query(`DELETE FROM internal_users WHERE id = $1`, [id]);
+      res.json({ ok: true });
+    } catch (err) {
+      res.status(500).json({ error: err.message });
+    }
   });
 }

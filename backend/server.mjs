@@ -4,7 +4,7 @@ import cors from 'cors';
 import pg from 'pg';
 import dotenv from 'dotenv';
 import { getLlmStatus, handleChat } from './chat/llm.mjs';
-import { initAuth, registerAuthRoutes, requireInternalAuth, getInternalUserFromReq } from './auth.mjs';
+import { initAuth, registerAuthRoutes, requireInternalAuth, requireInternalAdmin, getInternalUserFromReq } from './auth.mjs';
 import { registerInternalRoutes } from './internalRecords.mjs';
 import { registerResearchRoutes } from './researchWorkflow.mjs';
 import { registerMarketingToolsRoutes } from './marketingTools.mjs';
@@ -31,7 +31,7 @@ app.use(cors({ origin: corsOrigins.length ? corsOrigins : true, credentials: tru
 app.use(express.json({ limit: '15mb' }));
 
 registerAuthRoutes(app, pool);
-registerInternalRoutes(app, pool, requireInternalAuth);
+registerInternalRoutes(app, pool, requireInternalAuth, requireInternalAdmin);
 registerResearchRoutes(app, pool, getInternalUserFromReq);
 registerMarketingToolsRoutes(app, pool);
 

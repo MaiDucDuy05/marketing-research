@@ -305,7 +305,7 @@ export default function InternalPortal({
         </div>
         <div className="ip-topbar-right">
           <span className="ip-user-chip">
-            <User size={13} /> {user.display_name} ({user.username})
+            <User size={13} /> {user.display_name} ({user.username} • {user.role === 'admin' ? 'Quản trị' : 'Chỉ xem'})
           </span>
           <button className="ip-logout-btn" onClick={handleLogout}>
             <LogOut size={14} /> Đăng xuất
@@ -316,6 +316,8 @@ export default function InternalPortal({
       <div className="ip-authed-body">
         <InternalDataPage
           apiUrl={apiUrl}
+          userRole={user.role}
+          currentUsername={user.username}
           onSelectWardOnMap={onSelectWardOnMap}
           onUnauthorized={() => {
             clearInternalToken();

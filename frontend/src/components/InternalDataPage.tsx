@@ -12,11 +12,13 @@ import {
   Receipt,
   RefreshCw,
   Search,
+  ShieldCheck,
   Sparkles,
   Store,
   Trash2,
   TrendingUp,
   Upload,
+  UserPlus,
   Users,
   Wallet,
 } from 'lucide-react';
@@ -255,14 +257,24 @@ interface RfmData {
   customers: RfmCustomer[];
 }
 
+interface InternalUserRow {
+  id: number;
+  username: string;
+  display_name: string;
+  role: string;
+  created_at: string;
+}
+
 interface InternalDataPageProps {
   apiUrl: string;
+  userRole?: string;
+  currentUsername?: string;
   onSelectWardOnMap: (osmId: number) => void;
   onUnauthorized?: () => void;
 }
 
 type DatasetType = 'stores' | 'sales' | 'inventory' | 'customers';
-type SubTab = 'overview' | 'stores' | 'sales' | 'inventory' | 'crm' | 'import' | 'batches';
+type SubTab = 'overview' | 'stores' | 'sales' | 'inventory' | 'crm' | 'import' | 'batches' | 'users';
 
 const TYPE_LABELS: Record<DatasetType, string> = {
   stores: 'Cửa hàng / Điểm bán',
@@ -359,12 +371,25 @@ function segBadgeClass(seg: string): string {
   return 's';
 }
 
-export default function InternalDataPage({ apiUrl, onSelectWardOnMap, onUnauthorized }: InternalDataPageProps) {
+export default function InternalDataPage({
+  apiUrl,
+  userRole = 'admin',
+  currentUsername = '',
+  onSelectWardOnMap,
+  onUnauthorized,
+}: InternalDataPageProps) {
+  const isAdmin = userRole === 'admin';
   const [subTab, setSubTab] = useState<SubTab>('overview');
   const [summary, setSummary] = useState<InternalSummary | null>(null);
   const [details, setDetails] = useState<InternalDetails | null>(null);
   const [rfm, setRfm] = useState<RfmData | null>(null);
   const [schemas, setSchemas] = useState<Record<DatasetType, DatasetSchema> | null>(null);
+  const [usersList, setUsersList] = useState<InternalUserRow[]>([]);
+  const [newUsername, setNewUsername] = useState('');
+  const [newDisplay, setNewDisplay] = useState('');
+  const [newPass, setNewPass] = useState('');
+  const [newRole, setNewRole] = useState<'viewer' | 'admin'>('viewer');
+  const [userMsg, setUserMsg] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
   const [loading, setLoading] = useState(true);
   const [seeding, setSeeding] = useState(false);
 
@@ -423,10 +448,57 @@ export default function InternalDataPage({ apiUrl, onSelectWardOnMap, onUnauthor
       if (dRes.ok) setDetails(await dRes.json());
       if (rfmRes.ok) setRfm(await rfmRes.json());
       if (scRes.ok) setSchemas(await scRes.json());
+      if (isAdmin) {
+        const uRes = await fetch(`${apiUrl}/api/auth/users`, { credentials: 'include', headers });
+        if (uRes.ok) {
+          const uj = await uRes.json();
+          setUsersList(uj.users || []);
+        }
+      }
     } finally {
       setLoading(false);
     }
-  }, [apiUrl, onUnauthorized]);
+  }, [apiUrl, isAdmin, onUnauthorized]);
+
+  const handleCreateUser = async () => {
+    setUserMsg(null);
+    const res = await fetch(`${apiUrl}/api/auth/users`, {
+      method: 'POST',
+      credentials: 'include',
+      headers: getInternalAuthHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify({
+        username: newUsername.trim(),
+        display_name: newDisplay.trim() || newUsername.trim(),
+        password: newPass,
+        role: newRole,
+      }),
+    });
+    const d = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      setUserMsg({ kind: 'err', text: d.error || 'Tạo tài khoản thất bại.' });
+      return;
+    }
+    setUserMsg({ kind: 'ok', text: `Đã tạo tài khoản '${d.user.username}' (${d.user.role}).` });
+    setNewUsername('');
+    setNewDisplay('');
+    setNewPass('');
+    await loadAll();
+  };
+
+  const handleDeleteUser = async (id: number) => {
+    setUserMsg(null);
+    const res = await fetch(`${apiUrl}/api/auth/users/${id}`, {
+      method: 'DELETE',
+      credentials: 'include',
+      headers: getInternalAuthHeaders(),
+    });
+    const d = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      setUserMsg({ kind: 'err', text: d.error || 'Xóa tài khoản thất bại.' });
+      return;
+    }
+    await loadAll();
+  };
 
   const downloadTemplate = async (type: DatasetType) => {
     const res = await fetch(`${apiUrl}/api/internal/templates/${type}`, {
@@ -746,12 +818,19 @@ export default function InternalDataPage({ apiUrl, onSelectWardOnMap, onUnauthor
             <button className={`id-tab ${subTab === 'crm' ? 'active' : ''}`} onClick={() => setSubTab('crm')}>
               <Users size={13} /> CRM ({details?.customers.length ?? summary?.totals.customers ?? 0})
             </button>
-            <button className={`id-tab ${subTab === 'import' ? 'active' : ''}`} onClick={() => setSubTab('import')}>
-              <Upload size={13} /> Import CSV
-            </button>
-            <button className={`id-tab ${subTab === 'batches' ? 'active' : ''}`} onClick={() => setSubTab('batches')}>
-              <History size={13} /> Lịch sử ({summary?.batches.length || 0})
-            </button>
+            {isAdmin && (
+              <>
+                <button className={`id-tab ${subTab === 'import' ? 'active' : ''}`} onClick={() => setSubTab('import')}>
+                  <Upload size={13} /> Import CSV
+                </button>
+                <button className={`id-tab ${subTab === 'batches' ? 'active' : ''}`} onClick={() => setSubTab('batches')}>
+                  <History size={13} /> Lịch sử ({summary?.batches.length || 0})
+                </button>
+                <button className={`id-tab ${subTab === 'users' ? 'active' : ''}`} onClick={() => setSubTab('users')}>
+                  <ShieldCheck size={13} /> Tài khoản ({usersList.length})
+                </button>
+              </>
+            )}
           </div>
         </div>
 
@@ -1635,7 +1714,7 @@ export default function InternalDataPage({ apiUrl, onSelectWardOnMap, onUnauthor
         )}
 
         {/* ===== TAB 6: IMPORT CSV ===== */}
-        {subTab === 'import' && (
+        {subTab === 'import' && isAdmin && (
           <div className="id-card">
             <div className="id-import-grid">
               <div>
@@ -1750,7 +1829,7 @@ export default function InternalDataPage({ apiUrl, onSelectWardOnMap, onUnauthor
         )}
 
         {/* ===== TAB 7: BATCHES ===== */}
-        {subTab === 'batches' && summary && (
+        {subTab === 'batches' && isAdmin && summary && (
           <div className="id-card">
             <div className="bcard-head">
               <div>
@@ -1803,6 +1882,93 @@ export default function InternalDataPage({ apiUrl, onSelectWardOnMap, onUnauthor
                 </table>
               </div>
             )}
+          </div>
+        )}
+
+        {/* ===== TAB 8: TEAM ACCOUNTS (RBAC ADMIN ONLY) ===== */}
+        {subTab === 'users' && isAdmin && (
+          <div className="id-card">
+            <div className="id-import-grid">
+              <div>
+                <h2 className="bcard-title" style={{ marginBottom: 6 }}>Tạo tài khoản nhóm Marketing</h2>
+                <p className="bcard-desc" style={{ marginBottom: 14 }}>
+                  Phân quyền <b>Chỉ xem (Viewer)</b> cho nhân sự Marketing/Sale khai thác báo cáo &amp; xuất CSV mà không thể ghi đè hay xóa dữ liệu nội bộ.
+                </p>
+                <div className="id-form-row">
+                  <input
+                    className="id-input"
+                    placeholder="Tên đăng nhập (vd: mkt_viewer)"
+                    value={newUsername}
+                    onChange={(e) => setNewUsername(e.target.value)}
+                  />
+                  <input
+                    className="id-input"
+                    placeholder="Tên hiển thị (vd: Nhân viên Marketing)"
+                    value={newDisplay}
+                    onChange={(e) => setNewDisplay(e.target.value)}
+                  />
+                  <input
+                    className="id-input"
+                    type="password"
+                    placeholder="Mật khẩu (tối thiểu 6 ký tự)"
+                    value={newPass}
+                    onChange={(e) => setNewPass(e.target.value)}
+                  />
+                  <select className="id-select" value={newRole} onChange={(e) => setNewRole(e.target.value as 'viewer' | 'admin')}>
+                    <option value="viewer">Chỉ xem (Viewer — Marketing / Sale)</option>
+                    <option value="admin">Quản trị (Admin — Toàn quyền import/xóa)</option>
+                  </select>
+                </div>
+                <button className="id-btn primary" onClick={handleCreateUser} disabled={!newUsername.trim() || newPass.length < 6}>
+                  <UserPlus size={14} /> Tạo tài khoản
+                </button>
+                {userMsg && (
+                  <div className={`id-result ${userMsg.kind}`}>{userMsg.text}</div>
+                )}
+              </div>
+
+              <div>
+                <h2 className="bcard-title" style={{ marginBottom: 10 }}>Danh sách tài khoản hiện có</h2>
+                <div className="data-table-wrap">
+                  <table className="id-table">
+                    <thead>
+                      <tr>
+                        <th>Username</th>
+                        <th>Tên hiển thị</th>
+                        <th>Quyền</th>
+                        <th>Ngày tạo</th>
+                        <th className="r">Thao tác</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {usersList.map((u) => (
+                        <tr key={u.id}>
+                          <td><span className="id-code">{u.username}</span></td>
+                          <td><b>{u.display_name}</b></td>
+                          <td>
+                            <span className={`id-badge ${u.role === 'admin' ? 'g' : 'b'}`}>
+                              {u.role === 'admin' ? 'Admin' : 'Viewer'}
+                            </span>
+                          </td>
+                          <td style={{ fontSize: 11.5, color: '#64748b' }}>
+                            {new Date(u.created_at).toLocaleDateString('vi-VN')}
+                          </td>
+                          <td className="r">
+                            {u.username !== currentUsername ? (
+                              <button className="id-del-btn" onClick={() => handleDeleteUser(u.id)}>
+                                <Trash2 size={13} /> Xóa
+                              </button>
+                            ) : (
+                              <span style={{ fontSize: 11, color: '#64748b' }}>Đang dùng</span>
+                            )}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
           </div>
         )}
       </div>
