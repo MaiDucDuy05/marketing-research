@@ -1,0 +1,136 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+export DEBIAN_FRONTEND=noninteractive
+LOG_FILE="/var/log/ninhbinh-bootstrap.log"
+exec > >(tee -a "$LOG_FILE") 2>&1
+
+echo "[$(date -Is)] Starting bootstrap for Ninh Binh Market Research (t3.micro)..."
+
+# 1. Create 2 GB swap file (critical for 1 GB RAM Free Tier EC2 while keeping 14 GB EBS roomy)
+if [ ! -f /swapfile ]; then
+  fallocate -l 2G /swapfile || dd if=/dev/zero of=/swapfile bs=1M count=2048
+  chmod 600 /swapfile
+  mkswap /swapfile
+  swapon /swapfile
+  echo '/swapfile none swap sw 0 0' >> /etc/fstab
+  sysctl -w vm.swappiness=10
+  echo 'vm.swappiness=10' >> /etc/sysctl.d/99-swap.conf
+fi
+
+# 2. Install base tools + Docker + AWS CLI v2
+apt-get update -y
+apt-get install -y --no-install-recommends ca-certificates curl git unzip jq tar
+apt-get clean
+rm -rf /var/lib/apt/lists/*
+
+if ! command -v docker >/dev/null 2>&1; then
+  curl -fsSL https://get.docker.com | sh
+  systemctl enable --now docker
+fi
+
+if ! command -v aws >/dev/null 2>&1; then
+  curl -fsSL "https://awscli.amazonaws.com/awscli-exe-linux-x86_64.zip" -o /tmp/awscliv2.zip
+  unzip -q /tmp/awscliv2.zip -d /tmp
+  /tmp/aws/install
+  rm -rf /tmp/aws /tmp/awscliv2.zip
+fi
+
+# 3. Clone repository
+APP_DIR="/opt/app"
+if [ ! -d "$APP_DIR/.git" ]; then
+  rm -rf "$APP_DIR"
+  git clone --branch "${repo_branch}" --depth 1 "${repo_url}" "$APP_DIR"
+fi
+mkdir -p "$APP_DIR/frontend-dist"
+
+# 4. Write protected production .env (never commit)
+cat > "$APP_DIR/.env" <<'EOF'
+POSTGRES_USER=${postgres_user}
+POSTGRES_PASSWORD=${postgres_password}
+POSTGRES_DB=${postgres_db}
+CADDY_SITE_ADDRESS=${caddy_site_address}
+CORS_ORIGIN=${cors_origin}
+WEMAP_TOKEN=${wemap_token}
+LLM_PROVIDER=${llm_provider}
+LLM_MODEL=${llm_model}
+AWS_REGION=${aws_region}
+GEMINI_API_KEY=${gemini_api_key}
+BEDROCK_API_KEY=${bedrock_api_key}
+OPENAI_API_KEY=${openai_api_key}
+OPENAI_BASE_URL=${openai_base_url}
+EOF
+chmod 600 "$APP_DIR/.env"
+
+# 5. Write re-runnable sync-and-start script (invoked by bootstrap and SSM)
+cat > "$APP_DIR/sync-and-start.sh" <<'SYNCEOF'
+#!/usr/bin/env bash
+set -euo pipefail
+
+APP_DIR="/opt/app"
+S3_BUCKET="${s3_bucket}"
+AWS_REGION="${aws_region}"
+RESTORE_FLAG="/var/lib/ninhbinh_db_restored"
+
+cd "$APP_DIR"
+set -a
+source "$APP_DIR/.env"
+set +a
+
+echo "[sync] Checking prebuilt frontend bundle in S3..."
+if aws s3 ls "s3://$S3_BUCKET/frontend-dist.tar.gz" --region "$AWS_REGION" >/dev/null 2>&1; then
+  aws s3 cp "s3://$S3_BUCKET/frontend-dist.tar.gz" /tmp/frontend-dist.tar.gz --region "$AWS_REGION"
+  rm -rf "$APP_DIR/frontend-dist"/*
+  tar -xzf /tmp/frontend-dist.tar.gz -C "$APP_DIR/frontend-dist"
+  rm -f /tmp/frontend-dist.tar.gz
+  echo "[sync] Frontend bundle unpacked."
+else
+  echo "[sync] frontend-dist.tar.gz not in S3 yet — placing temporary status page."
+  printf '<!doctype html><meta charset="utf-8"><title>Ninh Binh MR</title><h2>Server ready — upload frontend-dist.tar.gz & ninhbinh_mr.dump to S3, then run sync-and-start.sh</h2>' > "$APP_DIR/frontend-dist/index.html"
+fi
+
+echo "[sync] Starting PostGIS container..."
+docker compose -f docker-compose.prod.yml up -d postgres
+
+echo "[sync] Waiting for PostGIS readiness..."
+for i in $(seq 1 40); do
+  if docker compose -f docker-compose.prod.yml exec -T postgres pg_isready -U "$POSTGRES_USER" -d "$POSTGRES_DB" >/dev/null 2>&1; then
+    break
+  fi
+  sleep 2
+done
+
+# Optional forced restore via env FORCE_RESTORE=1
+if [ "$${FORCE_RESTORE:-0}" = "1" ]; then
+  rm -f "$RESTORE_FLAG"
+fi
+
+if [ ! -f "$RESTORE_FLAG" ] && aws s3 ls "s3://$S3_BUCKET/ninhbinh_mr.dump" --region "$AWS_REGION" >/dev/null 2>&1; then
+  echo "[sync] Downloading & restoring ninhbinh_mr.dump..."
+  aws s3 cp "s3://$S3_BUCKET/ninhbinh_mr.dump" /tmp/ninhbinh_mr.dump --region "$AWS_REGION"
+  docker compose -f docker-compose.prod.yml exec -T postgres psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "CREATE EXTENSION IF NOT EXISTS postgis;"
+  docker compose -f docker-compose.prod.yml exec -T postgres pg_restore \
+    --clean --if-exists --no-owner --no-privileges \
+    -U "$POSTGRES_USER" -d "$POSTGRES_DB" < /tmp/ninhbinh_mr.dump || true
+  rm -f /tmp/ninhbinh_mr.dump
+  touch "$RESTORE_FLAG"
+  echo "[sync] Verifying row counts:"
+  docker compose -f docker-compose.prod.yml exec -T postgres psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c \
+    "SELECT 'wards' AS tbl, COUNT(*) FROM wards UNION ALL SELECT 'pois', COUNT(*) FROM pois UNION ALL SELECT 'buildings', COUNT(*) FROM buildings UNION ALL SELECT 'maritime_traffic_grid', COUNT(*) FROM maritime_traffic_grid UNION ALL SELECT 'ocean_grid', COUNT(*) FROM ocean_grid;"
+else
+  echo "[sync] Skipping DB restore (already restored or dump not uploaded yet)."
+fi
+
+echo "[sync] Building backend & starting full stack..."
+docker compose -f docker-compose.prod.yml up -d --build backend caddy
+docker builder prune -af >/dev/null 2>&1 || true
+echo "[sync] Done! Disk & stack status:"
+df -h /
+docker compose -f docker-compose.prod.yml ps
+SYNCEOF
+chmod 700 "$APP_DIR/sync-and-start.sh"
+
+# 6. Initial sync attempt (if S3 artifacts already exist)
+"$APP_DIR/sync-and-start.sh" || echo "[bootstrap] Initial sync returned non-zero; run /opt/app/sync-and-start.sh after uploading artifacts."
+
+echo "[$(date -Is)] Bootstrap completed."

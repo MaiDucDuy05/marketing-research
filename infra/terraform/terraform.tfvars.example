@@ -1,0 +1,28 @@
+# Copy this file to terraform.tfvars and fill in your real values.
+# NEVER commit terraform.tfvars to Git!
+
+aws_region        = "ap-southeast-1"
+instance_type     = "t3.micro"
+root_volume_gb    = 14
+repo_url          = "https://github.com/MaiDucDuy05/marketing-research.git"
+repo_branch       = "main"
+
+# Leave empty for HTTP on EC2 public IP, or set e.g. "ninhbinh-mr.duckdns.org" for auto HTTPS
+domain_name       = ""
+
+# Leave empty to manage via AWS SSM (recommended, port 22 closed)
+ssh_allowed_cidr  = ""
+
+postgres_user     = "mr_user"
+postgres_db       = "ninhbinh_mr"
+postgres_password = "CHANGE_ME_TO_A_STRONG_PASSWORD"
+
+wemap_token       = "YOUR_WEMAP_TOKEN"
+
+# Optional AI Copilot key (leave empty to use local PostGIS copilot fallback)
+llm_provider      = ""
+gemini_api_key    = ""
+bedrock_api_key   = ""
+openai_api_key    = ""
+openai_base_url   = ""
+llm_model         = ""

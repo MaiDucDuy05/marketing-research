@@ -1,0 +1,78 @@
+# Production Docker Compose tuned for AWS Free Tier EC2 t3.micro (1 GB RAM + 2 GB swap, 14 GB EBS)
+# Usage: docker compose -f docker-compose.prod.yml up -d --build
+services:
+  postgres:
+    image: postgis/postgis:16-3.4-alpine
+    container_name: ninhbinh_postgis_prod
+    restart: unless-stopped
+    command:
+      - postgres
+      - -c
+      - shared_buffers=192MB
+      - -c
+      - work_mem=4MB
+      - -c
+      - maintenance_work_mem=64MB
+      - -c
+      - effective_cache_size=512MB
+      - -c
+      - max_connections=30
+      - -c
+      - random_page_cost=1.1
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-mr_user}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
+      POSTGRES_DB: ${POSTGRES_DB:-ninhbinh_mr}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-mr_user} -d ${POSTGRES_DB:-ninhbinh_mr}"]
+      interval: 5s
+      timeout: 5s
+      retries: 15
+    mem_limit: 520m
+
+  backend:
+    build: ./backend
+    container_name: ninhbinh_backend_prod
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      PORT: 4000
+      PG_POOL_MAX: 10
+      DATABASE_URL: postgresql://${POSTGRES_USER:-mr_user}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}@postgres:5432/${POSTGRES_DB:-ninhbinh_mr}
+      CORS_ORIGIN: ${CORS_ORIGIN:-}
+      WEMAP_TOKEN: ${WEMAP_TOKEN:-}
+      LLM_PROVIDER: ${LLM_PROVIDER:-}
+      AWS_REGION: ${AWS_REGION:-ap-southeast-1}
+      BEDROCK_API_KEY: ${BEDROCK_API_KEY:-}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      OPENAI_BASE_URL: ${OPENAI_BASE_URL:-}
+      LLM_MODEL: ${LLM_MODEL:-}
+    mem_limit: 220m
+
+  caddy:
+    image: caddy:2-alpine
+    container_name: ninhbinh_caddy_prod
+    restart: unless-stopped
+    depends_on:
+      - backend
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      CADDY_SITE_ADDRESS: ${CADDY_SITE_ADDRESS:-:80}
+    volumes:
+      - ./infra/caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./frontend-dist:/srv:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    mem_limit: 96m
+
+volumes:
+  pgdata:
+  caddy_data:
+  caddy_config:
