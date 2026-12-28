@@ -4,10 +4,12 @@ import {
   Compass,
   Maximize2,
   PanelLeftOpen,
+  Store,
   X,
 } from 'lucide-react';
 import wemapgl from 'wemap-gl-js';
 import 'wemap-gl-js/dist/wemap-gl.css';
+import { getInternalAuthHeaders } from '../internalAuth';
 import type {
   BasemapStyle,
   ChatOverlay,
@@ -379,6 +381,8 @@ export default function MapView({
   const [styleLoaded, setStyleLoaded] = useState(false);
   const [tokenError, setTokenError] = useState(false);
   const [panel3DOpen, setPanel3DOpen] = useState(true);
+  const [internalStoresGeo, setInternalStoresGeo] = useState<any>(null);
+  const [showInternalStores, setShowInternalStores] = useState(true);
 
   const layersRef = useRef(layers);
   layersRef.current = layers;
@@ -1930,6 +1934,105 @@ export default function MapView({
     map.getSource('nb-chat-overlays').setData(overlaysToFeatureCollection(chatOverlays));
   }, [chatOverlays, styleLoaded]);
 
+  // Auth-gated internal stores pin layer (only loaded when logged into /internal)
+  useEffect(() => {
+    let cancelled = false;
+    fetch(`${apiUrl}/api/internal/stores/geojson`, {
+      credentials: 'include',
+      headers: getInternalAuthHeaders(),
+    })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((fc) => {
+        if (!cancelled && fc?.features?.length) setInternalStoresGeo(fc);
+        else if (!cancelled) setInternalStoresGeo(null);
+      })
+      .catch(() => {
+        if (!cancelled) setInternalStoresGeo(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [apiUrl]);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !styleLoaded || !internalStoresGeo) return;
+
+    if (!map.getSource('nb-internal-stores')) {
+      map.addSource('nb-internal-stores', { type: 'geojson', data: internalStoresGeo });
+      map.addLayer({
+        id: 'layer-internal-stores-circle',
+        type: 'circle',
+        source: 'nb-internal-stores',
+        paint: {
+          'circle-radius': 9,
+          'circle-color': '#b45309',
+          'circle-stroke-width': 2.5,
+          'circle-stroke-color': '#fef3c7',
+        },
+      });
+      map.addLayer({
+        id: 'layer-internal-stores-label',
+        type: 'symbol',
+        source: 'nb-internal-stores',
+        layout: {
+          'text-field': ['get', 'store_code'],
+          'text-size': 10.5,
+          'text-offset': [0, 1.35],
+          'text-anchor': 'top',
+          'text-allow-overlap': false,
+        },
+        paint: {
+          'text-color': '#78350f',
+          'text-halo-color': '#ffffff',
+          'text-halo-width': 2,
+        },
+      });
+      map.on('mouseenter', 'layer-internal-stores-circle', () => {
+        map.getCanvas().style.cursor = 'pointer';
+      });
+      map.on('mouseleave', 'layer-internal-stores-circle', () => {
+        map.getCanvas().style.cursor = '';
+      });
+      map.on('click', 'layer-internal-stores-circle', (e: any) => {
+        const f = e.features?.[0];
+        if (!f) return;
+        const p = f.properties || {};
+        const fmtV = (v: any) => {
+          const n = Number(v || 0);
+          if (Math.abs(n) >= 1_000_000_000) return `${(n / 1_000_000_000).toFixed(2).replace('.', ',')} tỷ`;
+          if (Math.abs(n) >= 1_000_000) return `${(n / 1_000_000).toFixed(1).replace('.', ',')} tr`;
+          return `${Math.round(n).toLocaleString('vi-VN')} đ`;
+        };
+        const html = `
+          <div style="font-family:system-ui,sans-serif;min-width:215px;font-size:12px;color:#0f172a">
+            <div style="font-size:10px;font-weight:700;color:#b45309;text-transform:uppercase;letter-spacing:.04em">Cửa hàng nội bộ • ${p.store_code || ''}</div>
+            <div style="font-size:14px;font-weight:800;margin:2px 0">${p.name || ''}</div>
+            <div style="font-size:11px;color:#64748b;margin-bottom:6px">${p.ward_name || ''} • ${p.channel || ''}</div>
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:4px 10px;border-top:1px solid #e2e8f0;padding-top:6px">
+              <span>Doanh thu:</span><b style="text-align:right">${fmtV(p.revenue)}</b>
+              <span>LN ròng:</span><b style="text-align:right;color:${Number(p.net_profit) >= 0 ? '#059669' : '#be123c'}">${fmtV(p.net_profit)}</b>
+              <span>ROAS:</span><b style="text-align:right">${Number(p.roas || 0).toFixed(2)}×</b>
+              <span>Đơn hàng:</span><b style="text-align:right">${Number(p.orders_count || 0).toLocaleString('vi-VN')}</b>
+              <span>Đứt hàng:</span><b style="text-align:right;color:${Number(p.stockout_days) > 0 ? '#be123c' : '#475569'}">${p.stockout_days || 0} ngày</b>
+              <span>RWI xã:</span><b style="text-align:right">${p.rwi_mean != null ? Number(p.rwi_mean).toFixed(3) : '—'}</b>
+            </div>
+          </div>`;
+        if (popupRef.current) popupRef.current.remove();
+        popupRef.current = new wemapgl.Popup({ maxWidth: '280px' })
+          .setLngLat(f.geometry.coordinates)
+          .setHTML(html)
+          .addTo(map);
+      });
+    } else {
+      map.getSource('nb-internal-stores').setData(internalStoresGeo);
+    }
+
+    const vis = showInternalStores ? 'visible' : 'none';
+    if (map.getLayer('layer-internal-stores-circle')) map.setLayoutProperty('layer-internal-stores-circle', 'visibility', vis);
+    if (map.getLayer('layer-internal-stores-label')) map.setLayoutProperty('layer-internal-stores-label', 'visibility', vis);
+  }, [internalStoresGeo, showInternalStores, styleLoaded]);
+
   // Reset view to full province
   useEffect(() => {
     if (!resetSignal) return;
@@ -2036,6 +2139,25 @@ export default function MapView({
             title="Xóa vòng tròn / đường đo từ AI"
           >
             <X size={12} /> Xóa vùng vẽ AI
+          </button>
+        )}
+        {internalStoresGeo?.features?.length > 0 && (
+          <button
+            className={`hud-btn ${showInternalStores ? 'active' : ''}`}
+            style={{
+              background: showInternalStores ? '#b45309' : 'rgba(255,255,255,0.92)',
+              color: showInternalStores ? '#ffffff' : '#78350f',
+              border: '1px solid #fcd34d',
+              borderRadius: 999,
+              padding: '5px 10px',
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 5,
+            }}
+            onClick={() => setShowInternalStores((s) => !s)}
+            title="Bật/tắt ghim cửa hàng nội bộ (chỉ hiện khi đã đăng nhập)"
+          >
+            <Store size={12} /> CH nội bộ ({internalStoresGeo.features.length})
           </button>
         )}
       </div>

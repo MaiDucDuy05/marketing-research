@@ -1083,4 +1083,55 @@ export function registerInternalRoutes(app, pool, requireAuth, requireAdmin = re
       res.status(500).json({ error: err.message });
     }
   });
+
+  // Auth-gated GeoJSON of internal store pins for plotting on WeMap when logged in
+  app.get('/api/internal/stores/geojson', async (_req, res) => {
+    try {
+      const { rows } = await pool.query(`
+        SELECT jsonb_build_object(
+          'type', 'FeatureCollection',
+          'features', COALESCE(jsonb_agg(
+            jsonb_build_object(
+              'type', 'Feature',
+              'id', s.id,
+              'properties', jsonb_build_object(
+                'id', s.id,
+                'store_code', s.store_code,
+                'name', s.name,
+                'address', s.address,
+                'channel', s.channel,
+                'area_m2', s.area_m2,
+                'monthly_rent', s.monthly_rent,
+                'ward_osm_id', s.ward_osm_id,
+                'ward_name', COALESCE(w.name, s.ward_name_raw),
+                'rwi_mean', wd.rwi_mean,
+                'revenue', COALESCE(sl.revenue, 0)::double precision,
+                'net_profit', COALESCE(sl.net_profit, 0)::double precision,
+                'orders_count', COALESCE(sl.orders_count, 0)::int,
+                'roas', CASE WHEN COALESCE(sl.mkt, 0) > 0 THEN ROUND((sl.revenue / sl.mkt)::numeric, 2)::double precision ELSE 0 END,
+                'stockout_days', COALESCE(iv.stockout_days, 0)::int
+              ),
+              'geometry', ST_AsGeoJSON(s.geom)::jsonb
+            )
+          ), '[]'::jsonb)
+        ) AS fc
+        FROM internal_stores s
+        LEFT JOIN wards w ON w.osm_id = s.ward_osm_id
+        LEFT JOIN ward_demographics wd ON wd.ward_osm_id = s.ward_osm_id
+        LEFT JOIN (
+          SELECT store_id, SUM(revenue) AS revenue, SUM(revenue - cogs - marketing_cost - operating_cost) AS net_profit,
+                 SUM(orders_count) AS orders_count, SUM(marketing_cost) AS mkt
+          FROM internal_sales_monthly GROUP BY store_id
+        ) sl ON sl.store_id = s.id
+        LEFT JOIN (
+          SELECT store_id, SUM(stockout_days)::int AS stockout_days
+          FROM internal_inventory_monthly GROUP BY store_id
+        ) iv ON iv.store_id = s.id
+        WHERE s.geom IS NOT NULL;
+      `);
+      res.json(rows[0].fc);
+    } catch (err) {
+      res.status(500).json({ error: err.message });
+    }
+  });
 }
