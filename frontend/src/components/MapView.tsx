@@ -111,6 +111,52 @@ const OFFLINE_STYLE = {
   ],
 };
 
+const SATELLITE_STYLE = {
+  version: 8,
+  glyphs: 'https://tiles.openfreemap.org/fonts/{fontstack}/{range}.pbf',
+  sources: {
+    'esri-imagery': {
+      type: 'raster',
+      tiles: [
+        'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
+      ],
+      tileSize: 256,
+      maxzoom: 19,
+      attribution: 'Imagery © Esri, Maxar, Earthstar Geographics',
+    },
+    'esri-labels': {
+      type: 'raster',
+      tiles: [
+        'https://services.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}',
+      ],
+      tileSize: 256,
+      maxzoom: 19,
+    },
+  },
+  layers: [
+    {
+      id: 'satellite-bg',
+      type: 'background',
+      paint: { 'background-color': '#0b1526' },
+    },
+    {
+      id: 'esri-imagery-layer',
+      type: 'raster',
+      source: 'esri-imagery',
+      minzoom: 0,
+      maxzoom: 22,
+    },
+    {
+      id: 'esri-labels-layer',
+      type: 'raster',
+      source: 'esri-labels',
+      minzoom: 0,
+      maxzoom: 22,
+      paint: { 'raster-opacity': 0.9 },
+    },
+  ],
+};
+
 const ROAD_CLASS_LABEL: Record<string, string> = {
   arterial_major: 'Cao tốc / Quốc lộ chính',
   arterial: 'Đường chính / Tỉnh lộ',
@@ -426,12 +472,17 @@ export default function MapView({
     setStyleLoaded(false);
     setTokenError(false);
 
-    const useWeMapStyle = hasValidToken(wemapToken);
+    const useSatellite = basemapStyle === 'satellite';
+    const useWeMapStyle = !useSatellite && hasValidToken(wemapToken);
     const savedCam = cameraRef.current;
     const map = new (wemapgl as any).Map({
       container: containerRef.current,
       accessToken: useWeMapStyle ? wemapToken : 'placeholder',
-      style: useWeMapStyle ? `wemap://${basemapStyle}/style.json` : OFFLINE_STYLE,
+      style: useSatellite
+        ? SATELLITE_STYLE
+        : useWeMapStyle
+          ? `wemap://${basemapStyle}/style.json`
+          : OFFLINE_STYLE,
       center: savedCam ? savedCam.center : [106.02, 20.32],
       zoom: savedCam ? savedCam.zoom : 9.2,
       pitch: savedCam ? savedCam.pitch : mode3DRef.current.enabled ? mode3DRef.current.pitch : 0,
@@ -731,7 +782,9 @@ export default function MapView({
       });
 
       // Layer 2: Ward boundaries & labels
-      const isDark = basemapStyle === 'tomtom-night';
+      const isDark = basemapStyle === 'tomtom-night' || basemapStyle === 'satellite';
+      const symFont: Record<string, unknown> =
+        basemapStyle === 'satellite' ? { 'text-font': ['Noto Sans Regular'] } : {};
       map.addLayer({
         id: 'layer-wards-line',
         type: 'line',
@@ -764,6 +817,7 @@ export default function MapView({
         minzoom: 9.8,
         maxzoom: 15,
         layout: {
+          ...symFont,
           'text-field': ['get', 'name'],
           'text-size': ['interpolate', ['linear'], ['zoom'], 10, 11, 13, 12.5],
           'text-allow-overlap': false,
@@ -850,6 +904,7 @@ export default function MapView({
         minzoom: 13,
         filter: ['all', ['has', 'name'], ['!=', ['get', 'name'], '']],
         layout: {
+          ...symFont,
           'symbol-placement': 'line',
           'text-field': ['get', 'name'],
           'text-size': ['interpolate', ['linear'], ['zoom'], 13, 10, 16, 12],
@@ -872,6 +927,7 @@ export default function MapView({
         minzoom: 11.5,
         filter: ['all', ['has', 'name'], ['!=', ['get', 'name'], '']],
         layout: {
+          ...symFont,
           'text-field': ['get', 'name'],
           'text-size': 11,
           'text-max-width': 11,
@@ -979,6 +1035,7 @@ export default function MapView({
             ? ['all', ['has', 'name'], ['!=', ['get', 'name'], '']]
             : ['all', ['==', ['get', 'category'], poiCategoryRef.current], ['has', 'name'], ['!=', ['get', 'name'], '']],
         layout: {
+          ...symFont,
           'text-field': ['get', 'name'],
           'text-size': ['interpolate', ['linear'], ['zoom'], 13.5, 10, 16, 11.5],
           'text-offset': [0, 0.9],
@@ -1178,6 +1235,7 @@ export default function MapView({
         source: 'nb-companies',
         filter: ['has', 'point_count'],
         layout: {
+          ...symFont,
           'text-field': '{point_count_abbreviated}',
           'text-size': 12,
           visibility: layersRef.current.companies ? 'visible' : 'none',
@@ -1211,6 +1269,7 @@ export default function MapView({
         minzoom: 13,
         filter: ['all', ['!', ['has', 'point_count']], ['has', 'name'], ['!=', ['get', 'name'], '']],
         layout: {
+          ...symFont,
           'text-field': ['get', 'name'],
           'text-size': 10.5,
           'text-offset': [0, 1.0],
@@ -1283,6 +1342,7 @@ export default function MapView({
         source: 'nb-chat-overlays',
         filter: ['in', ['get', 'kind'], ['literal', ['pin', 'midlabel']]],
         layout: {
+          ...symFont,
           'text-field': ['get', 'label'],
           'text-size': 12,
           'text-offset': [0, -1.25],
@@ -1992,6 +2052,7 @@ export default function MapView({
         type: 'symbol',
         source: 'nb-internal-stores',
         layout: {
+          ...(basemapStyle === 'satellite' ? { 'text-font': ['Noto Sans Regular'] } : {}),
           'text-field': ['get', 'store_code'],
           'text-size': 10.5,
           'text-offset': [0, 1.35],
@@ -2304,6 +2365,12 @@ export default function MapView({
           >
             Tối
           </button>
+          <button
+            className={`hud-btn ${basemapStyle === 'satellite' ? 'active' : ''}`}
+            onClick={() => onChangeBasemap('satellite')}
+          >
+            Vệ tinh
+          </button>
         </div>
 
         <div className="glass-bar" role="group" aria-label="Chế độ bản đồ">
@@ -2322,7 +2389,7 @@ export default function MapView({
         </div>
       </div>
 
-      {(!hasValidToken(wemapToken) || tokenError) && (
+      {basemapStyle !== 'satellite' && (!hasValidToken(wemapToken) || tokenError) && (
         <div className="map-overlay-banner">
           {tokenError
             ? 'WeMap Token không hợp lệ — đang hiển thị trên nền tối giản.'

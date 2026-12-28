@@ -23,7 +23,7 @@ export type PopulationMetric =
   | 'lc_built_pct'
   | 'ntl_mean_2025'
   | 'ntl_growth_22_25_pct';
-export type BasemapStyle = 'osm-bright' | 'carto' | 'tomtom-night';
+export type BasemapStyle = 'osm-bright' | 'carto' | 'tomtom-night' | 'satellite';
 
 export interface LayerVisibility {
   province: boolean;

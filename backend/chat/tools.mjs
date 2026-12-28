@@ -26,7 +26,7 @@ const VALID_LAYERS = [
   'cellTowers',
 ];
 
-const VALID_BASEMAPS = ['osm-bright', 'carto', 'tomtom-night'];
+const VALID_BASEMAPS = ['osm-bright', 'carto', 'tomtom-night', 'satellite'];
 const VALID_PRESETS = ['province', 'hoalu', 'namdinh', 'phuly', 'trangan'];
 const VALID_CHART_TYPES = [
   'bar',

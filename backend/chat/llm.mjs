@@ -370,6 +370,7 @@ async function runLocalCopilot(messages, mapState, pool, isInternalAuthed = fals
   const wants3D = /\b3d\b|tòa nhà 3d|nghiêng/i.test(low);
   const wantsDark = /nền tối|chế độ tối|dark/i.test(low);
   const wantsLight = /nền sáng|chế độ sáng/i.test(low);
+  const wantsSatellite = /vệ tinh|satellite|ảnh thật/i.test(low);
   const wantsBTS = /bts|trạm sóng|nhà mạng|viettel|mobifone|vinaphone/i.test(low);
   const wantsOokla = /ookla|tốc độ mạng|4g|5g|internet|sẵn sàng số|digital/i.test(low);
   const wantsKcn = /kcn|khu công nghiệp|công nghiệp/i.test(low);
@@ -389,6 +390,7 @@ async function runLocalCopilot(messages, mapState, pool, isInternalAuthed = fals
     if (wantsKcn) cm.set_layers.landUse = !turnOff;
     if (wantsDark) cm.set_basemap = 'tomtom-night';
     if (wantsLight) cm.set_basemap = 'osm-bright';
+    if (wantsSatellite) cm.set_basemap = 'satellite';
     if (wants3D) cm.set_3d = { enabled: !turnOff, buildings: true };
 
     const flyMatch = userText.match(/(?:bay tới|zoom tới|tới|đến|xem)\s+((?:phường|xã)?\s*[A-Za-zÀ-ỹ\s]{2,28})/i);
