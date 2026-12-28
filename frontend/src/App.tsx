@@ -25,6 +25,7 @@ import {
 import MapView from './components/MapView';
 import AnalyticsPage from './components/AnalyticsPage';
 import InternalPortal from './components/InternalPortal';
+import PublicSurveyPage from './components/PublicSurveyPage';
 import ResearchPage from './components/ResearchPage';
 import ChatDrawer from './components/ChatDrawer';
 import type {
@@ -54,6 +55,11 @@ type AppPage = 'map' | 'analytics' | 'data' | 'research';
 function isInternalPathname(): boolean {
   const p = window.location.pathname;
   return p === '/internal' || p.startsWith('/internal/');
+}
+
+function getSurveyProjectId(): number | null {
+  const m = window.location.pathname.match(/^\/survey\/(\d+)\/?$/);
+  return m ? Number(m[1]) : null;
 }
 
 function getInitialPage(): AppPage {
@@ -425,6 +431,17 @@ export default function App() {
           goBackPublic('map');
           setTimeout(() => jumpToWardFromReport(osmId), 80);
         }}
+      />
+    );
+  }
+
+  const surveyProjectId = getSurveyProjectId();
+  if (surveyProjectId !== null) {
+    return (
+      <PublicSurveyPage
+        apiUrl={API_URL}
+        projectId={surveyProjectId}
+        onBackHome={() => goBackPublic('map')}
       />
     );
   }

@@ -1035,4 +1035,88 @@ export function registerResearchRoutes(app, pool, getInternalUser = () => null) 
       res.status(500).json({ error: err.message });
     }
   });
+
+  // Public anonymized online survey form (Kotler Step 2 -> live responses in research_survey_responses)
+  const publicSubmitHits = new Map();
+  app.get('/api/public/surveys/:id', async (req, res) => {
+    try {
+      const id = Number(req.params.id);
+      if (!Number.isFinite(id)) return res.status(400).json({ error: 'Mã khảo sát không hợp lệ.' });
+      const [projRes, wardsRes, cntRes] = await Promise.all([
+        pool.query(
+          `SELECT id, title, problem_statement, target_segment, survey_questions FROM research_projects WHERE id = $1`,
+          [id]
+        ),
+        pool.query(`SELECT osm_id, name, unit_type FROM wards ORDER BY unit_type ASC, name ASC`),
+        pool.query(`SELECT COUNT(*)::int AS total FROM research_survey_responses WHERE project_id = $1`, [id]),
+      ]);
+      if (projRes.rows.length === 0) return res.status(404).json({ error: 'Không tìm thấy khảo sát này.' });
+      res.json({
+        project: projRes.rows[0],
+        response_count: cntRes.rows[0].total,
+        wards: wardsRes.rows,
+      });
+    } catch (err) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  app.post('/api/public/surveys/:id/submit', async (req, res) => {
+    try {
+      const id = Number(req.params.id);
+      if (!Number.isFinite(id)) return res.status(400).json({ error: 'Mã khảo sát không hợp lệ.' });
+      const ip = String(req.headers['x-forwarded-for'] || req.ip || 'local').split(',')[0].trim();
+      const now = Date.now();
+      const hit = publicSubmitHits.get(ip);
+      if (hit && now - hit.t < 10 * 60 * 1000 && hit.c >= 20) {
+        return res.status(429).json({ error: 'Bạn đã gửi quá nhiều phiếu trong thời gian ngắn. Vui lòng thử lại sau.' });
+      }
+      if (!hit || now - hit.t >= 10 * 60 * 1000) publicSubmitHits.set(ip, { c: 1, t: now });
+      else hit.c += 1;
+
+      const projCheck = await pool.query(`SELECT id FROM research_projects WHERE id = $1`, [id]);
+      if (projCheck.rows.length === 0) return res.status(404).json({ error: 'Không tìm thấy khảo sát này.' });
+
+      const b = req.body || {};
+      const wardOsmId = b.ward_osm_id ? Number(b.ward_osm_id) : null;
+      const ageGroup = b.age_group ? String(b.age_group).slice(0, 40) : null;
+      const wtp = b.willingness_to_pay !== '' && b.willingness_to_pay != null ? Math.max(0, Math.round(Number(b.willingness_to_pay) || 0)) : null;
+      const sat = b.satisfaction_score != null && b.satisfaction_score !== '' ? Math.min(5, Math.max(1, Math.round(Number(b.satisfaction_score)))) : null;
+      const nps = b.nps_score != null && b.nps_score !== '' ? Math.min(10, Math.max(0, Math.round(Number(b.nps_score)))) : null;
+      const channel = b.preferred_channel ? String(b.preferred_channel).slice(0, 80) : null;
+      const barrier = b.top_barrier ? String(b.top_barrier).slice(0, 120) : null;
+      const note = b.note ? String(b.note).trim().slice(0, 500) : '';
+
+      let wardNameRaw = b.ward_name ? String(b.ward_name).slice(0, 100) : null;
+      if (wardOsmId && Number.isFinite(wardOsmId) && !wardNameRaw) {
+        const w = await pool.query(`SELECT name FROM wards WHERE osm_id = $1`, [wardOsmId]);
+        wardNameRaw = w.rows[0]?.name || null;
+      }
+
+      const code = `WEB-${Date.now().toString(36).toUpperCase()}-${Math.floor(Math.random() * 900 + 100)}`;
+      await pool.query(
+        `INSERT INTO research_survey_responses (
+          project_id, respondent_code, ward_osm_id, ward_name_raw, age_group,
+          willingness_to_pay, satisfaction_score, nps_score, preferred_channel, top_barrier, answers, is_demo
+        ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11::jsonb,false)`,
+        [
+          id,
+          code,
+          Number.isFinite(wardOsmId) ? wardOsmId : null,
+          wardNameRaw,
+          ageGroup,
+          wtp,
+          sat,
+          nps,
+          channel,
+          barrier,
+          JSON.stringify(note ? { note } : {}),
+        ]
+      );
+
+      res.status(201).json({ ok: true, respondent_code: code });
+    } catch (err) {
+      res.status(500).json({ error: err.message });
+    }
+  });
 }

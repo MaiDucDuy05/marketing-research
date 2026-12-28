@@ -3472,3 +3472,40 @@ select {
   display: flex;
   flex-direction: column;
 }
+
+/* Public Online Survey Form (/survey/:id) */
+.ps-shell {
+  min-height: 100vh;
+  width: 100%;
+  background: linear-gradient(160deg, #faf8f3 0%, #f0fdf4 100%);
+  padding: 28px 18px 48px;
+  overflow-y: auto;
+}
+.ps-wrap { max-width: 720px; margin: 0 auto; }
+.ps-card {
+  background: #ffffff;
+  border: 1px solid #e5e0d5;
+  border-radius: 16px;
+  padding: 28px 30px;
+  box-shadow: 0 12px 32px rgba(15, 23, 42, 0.06);
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+.ps-head { display: flex; gap: 14px; align-items: flex-start; border-bottom: 1px solid #f1f5f9; padding-bottom: 16px; }
+.ps-ico {
+  width: 44px; height: 44px; border-radius: 12px; flex-shrink: 0;
+  background: linear-gradient(135deg, #14532d 0%, #0f766e 100%);
+  color: #fef3c7; display: flex; align-items: center; justify-content: center;
+}
+.ps-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+.ps-scale { display: flex; gap: 8px; flex-wrap: wrap; }
+.ps-pill {
+  min-width: 44px; height: 40px; border-radius: 10px;
+  border: 1px solid #cbd5e1; background: #fff; color: #334155;
+  font-weight: 700; font-size: 13.5px; cursor: pointer; transition: all 0.12s;
+}
+.ps-pill:hover { border-color: #14532d; color: #14532d; background: #f0fdf4; }
+.ps-pill.active { background: #14532d; border-color: #14532d; color: #ffffff; }
+.ps-scale.nps .ps-pill { min-width: 38px; height: 38px; }
+@media (max-width: 680px) { .ps-grid { grid-template-columns: 1fr; } .ps-card { padding: 20px 18px; } }

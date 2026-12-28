@@ -1121,6 +1121,24 @@ export default function ResearchPage({
                     <Upload size={13} /> Nhập CSV khảo sát
                   </button>
                   <button
+                    type="button"
+                    onClick={() => {
+                      const url = `${window.location.origin}/survey/${draft.id}`;
+                      navigator.clipboard?.writeText(url).catch(() => {});
+                      flash('ok', `Đã copy link khảo sát công khai: ${url}`);
+                    }}
+                    style={{ padding: '7px 12px', borderRadius: 8, border: '1px solid #86efac', background: '#ecfdf5', color: '#065f46', fontWeight: 700, fontSize: 12.5, cursor: 'pointer' }}
+                  >
+                    Copy link khảo sát
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => window.open(`/survey/${draft.id}`, '_blank', 'noopener')}
+                    style={{ padding: '7px 12px', borderRadius: 8, border: '1px solid #cbd5e1', background: '#fff', color: '#0f172a', fontWeight: 600, fontSize: 12.5, cursor: 'pointer' }}
+                  >
+                    Mở form online
+                  </button>
+                  <button
                     disabled={busy === 'demo'}
                     onClick={seedDemoSurvey}
                     style={{ padding: '7px 12px', borderRadius: 8, border: '1px solid #cbd5e1', background: '#fff', color: '#0f172a', fontWeight: 600, fontSize: 12.5, cursor: 'pointer' }}
