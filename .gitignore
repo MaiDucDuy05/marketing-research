@@ -11,3 +11,4 @@ infra/terraform/*.tfstate.*
 infra/terraform/*.tfvars
 !infra/terraform/terraform.tfvars.example
 docs/
+data_sample/
