@@ -12,6 +12,7 @@ import {
   Lock,
   Map as MapIcon,
   MapPin,
+  Megaphone,
   PanelLeftClose,
   Phone,
   Route,
@@ -25,6 +26,7 @@ import {
 import MapView from './components/MapView';
 import AnalyticsPage from './components/AnalyticsPage';
 import InternalPortal from './components/InternalPortal';
+import MarketingHubPage from './components/MarketingHubPage';
 import PublicSurveyPage from './components/PublicSurveyPage';
 import ResearchPage from './components/ResearchPage';
 import ChatDrawer from './components/ChatDrawer';
@@ -50,7 +52,7 @@ const API_URL =
 const WEMAP_TOKEN = import.meta.env.VITE_WEMAP_TOKEN || '';
 
 type WardSortKey = 'population' | 'rwi' | 'poi' | 'company';
-type AppPage = 'map' | 'analytics' | 'data' | 'research';
+type AppPage = 'map' | 'analytics' | 'data' | 'research' | 'marketing';
 
 function isInternalPathname(): boolean {
   const p = window.location.pathname;
@@ -64,7 +66,7 @@ function getSurveyProjectId(): number | null {
 
 function getInitialPage(): AppPage {
   const h = window.location.hash.replace('#', '');
-  if (h === 'analytics' || h === 'data' || h === 'research') return h;
+  if (h === 'analytics' || h === 'data' || h === 'research' || h === 'marketing') return h;
   return 'map';
 }
 
@@ -491,6 +493,12 @@ export default function App() {
             onClick={() => navigatePage('research')}
           >
             <ClipboardCheck size={14} /> Nghiên cứu 4 bước
+          </button>
+          <button
+            className={`nav-link ${page === 'marketing' ? 'active' : ''}`}
+            onClick={() => navigatePage('marketing')}
+          >
+            <Megaphone size={14} /> Công cụ MKT
           </button>
         </nav>
 
@@ -1507,6 +1515,14 @@ export default function App() {
             setLayers((prev) => ({ ...prev, pois: true }));
             navigatePage('map');
           }}
+        />
+      )}
+
+      {page === 'marketing' && (
+        <MarketingHubPage
+          apiUrl={API_URL}
+          wardsList={wardsList}
+          onSelectWardOnMap={jumpToWardFromReport}
         />
       )}
 
