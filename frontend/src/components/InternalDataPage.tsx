@@ -212,6 +212,49 @@ interface InternalDetails {
   customers: CustomerDetail[];
 }
 
+interface RfmSegment {
+  key: string;
+  label: string;
+  action: string;
+  color: string;
+  badge: string;
+  customers: number;
+  total_spend: number;
+  avg_ltv: number;
+  avg_recency: number;
+  avg_orders: number;
+}
+
+interface RfmCustomer {
+  id: number;
+  customer_code: string;
+  original_segment: string;
+  acquired_channel: string;
+  last_order_at: string | null;
+  total_orders: number;
+  total_spend: number;
+  ward_osm_id: number | null;
+  ward_name: string | null;
+  recency_days: number;
+  r_score: number;
+  f_score: number;
+  m_score: number;
+  rfm_code: string;
+  rfm_key: string;
+  rfm_label: string;
+  rfm_badge: string;
+  rfm_action: string;
+}
+
+interface RfmData {
+  reference_date: string | null;
+  total_customers: number;
+  churn_risk_count: number;
+  churn_risk_revenue: number;
+  segments: RfmSegment[];
+  customers: RfmCustomer[];
+}
+
 interface InternalDataPageProps {
   apiUrl: string;
   onSelectWardOnMap: (osmId: number) => void;
@@ -320,6 +363,7 @@ export default function InternalDataPage({ apiUrl, onSelectWardOnMap, onUnauthor
   const [subTab, setSubTab] = useState<SubTab>('overview');
   const [summary, setSummary] = useState<InternalSummary | null>(null);
   const [details, setDetails] = useState<InternalDetails | null>(null);
+  const [rfm, setRfm] = useState<RfmData | null>(null);
   const [schemas, setSchemas] = useState<Record<DatasetType, DatasetSchema> | null>(null);
   const [loading, setLoading] = useState(true);
   const [seeding, setSeeding] = useState(false);
@@ -340,6 +384,7 @@ export default function InternalDataPage({ apiUrl, onSelectWardOnMap, onUnauthor
   const [invStatus, setInvStatus] = useState<'all' | 'stockout' | 'severe' | 'ok'>('all');
 
   const [crmSeg, setCrmSeg] = useState('all');
+  const [crmRfm, setCrmRfm] = useState('all');
   const [crmChannel, setCrmChannel] = useState('all');
   const [crmSearch, setCrmSearch] = useState('');
 
@@ -364,17 +409,19 @@ export default function InternalDataPage({ apiUrl, onSelectWardOnMap, onUnauthor
     setLoading(true);
     try {
       const headers = getInternalAuthHeaders();
-      const [sRes, dRes, scRes] = await Promise.all([
+      const [sRes, dRes, rfmRes, scRes] = await Promise.all([
         fetch(`${apiUrl}/api/internal/summary`, { credentials: 'include', headers }),
         fetch(`${apiUrl}/api/internal/details`, { credentials: 'include', headers }),
+        fetch(`${apiUrl}/api/internal/crm/rfm`, { credentials: 'include', headers }),
         fetch(`${apiUrl}/api/internal/schemas`, { credentials: 'include', headers }),
       ]);
-      if (sRes.status === 401 || dRes.status === 401 || scRes.status === 401) {
+      if (sRes.status === 401 || dRes.status === 401 || rfmRes.status === 401 || scRes.status === 401) {
         onUnauthorized?.();
         return;
       }
       if (sRes.ok) setSummary(await sRes.json());
       if (dRes.ok) setDetails(await dRes.json());
+      if (rfmRes.ok) setRfm(await rfmRes.json());
       if (scRes.ok) setSchemas(await scRes.json());
     } finally {
       setLoading(false);
@@ -619,15 +666,22 @@ export default function InternalDataPage({ apiUrl, onSelectWardOnMap, onUnauthor
     return { qty, val, days, alerts };
   }, [filteredInv]);
 
+  const rfmByCode = useMemo(() => {
+    const m = new Map<string, RfmCustomer>();
+    for (const c of rfm?.customers || []) m.set(c.customer_code, c);
+    return m;
+  }, [rfm]);
+
   const filteredCrm = useMemo(() => {
     const q = crmSearch.trim().toLowerCase();
     return (details?.customers || []).filter((c) => {
       if (crmSeg !== 'all' && c.segment !== crmSeg) return false;
       if (crmChannel !== 'all' && c.acquired_channel !== crmChannel) return false;
+      if (crmRfm !== 'all' && rfmByCode.get(c.customer_code)?.rfm_key !== crmRfm) return false;
       if (!q) return true;
       return c.customer_code.toLowerCase().includes(q) || (c.ward_name || '').toLowerCase().includes(q);
     });
-  }, [details, crmSeg, crmChannel, crmSearch]);
+  }, [details, crmSeg, crmRfm, crmChannel, crmSearch, rfmByCode]);
 
   const crmTotals = useMemo(() => {
     const count = filteredCrm.length;
@@ -1392,30 +1446,109 @@ export default function InternalDataPage({ apiUrl, onSelectWardOnMap, onUnauthor
           </div>
         )}
 
-        {/* ===== TAB 5: FULL CRM DIRECTORY ===== */}
+        {/* ===== TAB 5: FULL CRM DIRECTORY + RFM CHURN ===== */}
         {subTab === 'crm' && (
+          <>
+            {rfm && rfm.total_customers > 0 && (
+              <div className="id-card" style={{ marginBottom: 14 }}>
+                <div className="bcard-head">
+                  <div>
+                    <h2 className="bcard-title">Phân tích RFM &amp; Cảnh báo khách sắp rời bỏ (Churn Risk)</h2>
+                    <p className="bcard-desc">
+                      Chấm điểm R (độ mới) – F (tần suất) – M (chi tiêu) thang 1–5 theo mốc dữ liệu <b>{rfm.reference_date}</b>. Nhấn vào thẻ nhóm để lọc danh sách phía dưới.
+                    </p>
+                  </div>
+                  <div className="id-badge r" style={{ padding: '6px 12px', fontSize: 12 }}>
+                    <AlertTriangle size={13} style={{ verticalAlign: 'text-bottom', marginRight: 4 }} />
+                    {rfm.churn_risk_count} KH nguy cơ rời bỏ ({vnd(rfm.churn_risk_revenue)})
+                  </div>
+                </div>
+                <div className="id-grid-2" style={{ alignItems: 'center', marginBottom: 8 }}>
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(185px, 1fr))', gap: 8 }}>
+                    {rfm.segments.map((seg) => (
+                      <button
+                        key={seg.key}
+                        type="button"
+                        onClick={() => setCrmRfm((prev) => (prev === seg.key ? 'all' : seg.key))}
+                        style={{
+                          textAlign: 'left',
+                          border: crmRfm === seg.key ? `2px solid ${seg.color}` : '1px solid #e2e8f0',
+                          background: crmRfm === seg.key ? '#f0fdf4' : '#ffffff',
+                          borderRadius: 10,
+                          padding: '10px 11px',
+                          cursor: 'pointer',
+                          borderTop: `3px solid ${seg.color}`,
+                        }}
+                      >
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
+                          <b style={{ fontSize: 12, color: '#0f172a' }}>{seg.label}</b>
+                          <span className={`id-badge ${seg.badge}`}>{seg.customers} KH</span>
+                        </div>
+                        <div style={{ fontSize: 12.5, fontWeight: 800, color: seg.color }}>{vnd(seg.total_spend)}</div>
+                        <div style={{ fontSize: 10.5, color: '#64748b', marginTop: 2 }}>
+                          TB {seg.avg_recency} ngày • {seg.avg_orders} đơn • LTV {vnd(seg.avg_ltv)}
+                        </div>
+                        <div style={{ fontSize: 10.5, color: '#334155', marginTop: 4, lineHeight: 1.35 }}>
+                          {seg.action}
+                        </div>
+                      </button>
+                    ))}
+                  </div>
+                  <div style={{ width: '100%', height: 220 }}>
+                    <ResponsiveContainer>
+                      <BarChart
+                        layout="vertical"
+                        data={rfm.segments.map((s) => ({
+                          name: s.label,
+                          spend_tr: Number((s.total_spend / 1_000_000).toFixed(1)),
+                          color: s.color,
+                        }))}
+                        margin={{ left: 8, right: 16 }}
+                      >
+                        <CartesianGrid strokeDasharray="3 3" stroke="#f1f5f9" />
+                        <XAxis type="number" tick={{ fontSize: 10 }} />
+                        <YAxis type="category" dataKey="name" width={115} tick={{ fontSize: 11 }} />
+                        <Tooltip formatter={(v: any) => [`${v} triệu đ`, 'Tổng chi tiêu']} />
+                        <Bar dataKey="spend_tr" radius={[0, 5, 5, 0]}>
+                          {rfm.segments.map((s, idx) => (
+                            <Cell key={idx} fill={s.color} />
+                          ))}
+                        </Bar>
+                      </BarChart>
+                    </ResponsiveContainer>
+                  </div>
+                </div>
+              </div>
+            )}
+
           <div className="id-card">
             <div className="bcard-head">
               <div>
                 <h2 className="bcard-title">Danh sách Khách hàng CRM ẩn danh</h2>
-                <p className="bcard-desc">Chỉ lưu mã khách ẩn danh (không có SĐT, email hay CCCD) kèm phân khúc, kênh thu hút và lịch sử chi tiêu.</p>
+                <p className="bcard-desc">Chỉ lưu mã khách ẩn danh kèm phân khúc, điểm RFM, độ mới mua hàng và gợi ý hành động chăm sóc.</p>
               </div>
               <button
                 className="id-btn"
                 onClick={() =>
                   exportCsvFile(
-                    'crm_khach_hang_an_danh.csv',
-                    ['Mã KH', 'Xã/Phường', 'Phân khúc', 'Kênh thu hút', 'Đơn đầu', 'Đơn gần nhất', 'Tổng đơn', 'Tổng chi tiêu'],
-                    filteredCrm.map((c) => [
-                      c.customer_code,
-                      c.ward_name,
-                      c.segment,
-                      c.acquired_channel,
-                      c.first_order_at,
-                      c.last_order_at,
-                      c.total_orders,
-                      c.total_spend,
-                    ])
+                    'crm_rfm_khach_hang_an_danh.csv',
+                    ['Mã KH', 'Xã/Phường', 'Phân khúc', 'Nhóm RFM', 'Điểm RFM', 'Ngày chưa mua', 'Kênh thu hút', 'Đơn gần nhất', 'Tổng đơn', 'Tổng chi tiêu', 'Gợi ý hành động'],
+                    filteredCrm.map((c) => {
+                      const rc = rfmByCode.get(c.customer_code);
+                      return [
+                        c.customer_code,
+                        c.ward_name,
+                        c.segment,
+                        rc?.rfm_label || '',
+                        rc?.rfm_code || '',
+                        rc?.recency_days ?? '',
+                        c.acquired_channel,
+                        c.last_order_at,
+                        c.total_orders,
+                        c.total_spend,
+                        rc?.rfm_action || '',
+                      ];
+                    })
                   )
                 }
               >
@@ -1432,6 +1565,10 @@ export default function InternalDataPage({ apiUrl, onSelectWardOnMap, onUnauthor
                   onChange={(e) => setCrmSearch(e.target.value)}
                 />
               </div>
+              <select className="id-select" value={crmRfm} onChange={(e) => setCrmRfm(e.target.value)}>
+                <option value="all">Tất cả nhóm RFM</option>
+                {(rfm?.segments || []).map((s) => <option key={s.key} value={s.key}>{s.label} ({s.customers})</option>)}
+              </select>
               <select className="id-select" value={crmSeg} onChange={(e) => setCrmSeg(e.target.value)}>
                 <option value="all">Tất cả phân khúc</option>
                 {crmSegs.map((s) => <option key={s} value={s}>{s}</option>)}
@@ -1456,18 +1593,19 @@ export default function InternalDataPage({ apiUrl, onSelectWardOnMap, onUnauthor
                   <tr>
                     <th>Mã khách</th>
                     <th>Xã / Phường</th>
+                    <th>Nhóm RFM</th>
+                    <th className="r">RFM</th>
+                    <th className="r">Recency</th>
                     <th>Phân khúc</th>
-                    <th>Kênh thu hút</th>
-                    <th>Đơn đầu tiên</th>
+                    <th>Kênh</th>
                     <th>Đơn gần nhất</th>
-                    <th className="r">Tổng đơn</th>
-                    <th className="r">Tổng chi tiêu</th>
-                    <th className="r">TB / đơn</th>
+                    <th className="r">Đơn</th>
+                    <th className="r">Chi tiêu</th>
                   </tr>
                 </thead>
                 <tbody>
                   {filteredCrm.map((c) => {
-                    const avgOrder = c.total_orders > 0 ? Math.round(c.total_spend / c.total_orders) : 0;
+                    const rc = rfmByCode.get(c.customer_code);
                     return (
                       <tr
                         key={c.id}
@@ -1476,13 +1614,16 @@ export default function InternalDataPage({ apiUrl, onSelectWardOnMap, onUnauthor
                       >
                         <td><span className="id-code">{c.customer_code}</span></td>
                         <td>{c.ward_name || '—'} {c.ward_osm_id ? <ArrowUpRight size={11} color="#64748b" /> : null}</td>
+                        <td>{rc ? <span className={`id-badge ${rc.rfm_badge}`} title={rc.rfm_action}>{rc.rfm_label}</span> : '—'}</td>
+                        <td className="r"><span className="id-code">{rc?.rfm_code || '—'}</span></td>
+                        <td className="r" style={{ color: rc && rc.recency_days > 60 ? '#be123c' : '#475569' }}>
+                          {rc ? `${rc.recency_days} ng` : '—'}
+                        </td>
                         <td><span className={`id-badge ${segBadgeClass(c.segment)}`}>{c.segment}</span></td>
                         <td>{c.acquired_channel}</td>
-                        <td style={{ fontSize: 11.5, color: '#64748b' }}>{c.first_order_at || '—'}</td>
                         <td style={{ fontSize: 11.5, color: '#64748b' }}>{c.last_order_at || '—'}</td>
                         <td className="r">{fmt(c.total_orders)}</td>
                         <td className="r"><b>{vnd(c.total_spend)}</b></td>
-                        <td className="r">{vnd(avgOrder)}</td>
                       </tr>
                     );
                   })}
@@ -1490,6 +1631,7 @@ export default function InternalDataPage({ apiUrl, onSelectWardOnMap, onUnauthor
               </table>
             </div>
           </div>
+          </>
         )}
 
         {/* ===== TAB 6: IMPORT CSV ===== */}

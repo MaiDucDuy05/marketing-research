@@ -979,4 +979,108 @@ export function registerInternalRoutes(app, pool, requireAuth) {
       res.status(500).json({ error: err.message });
     }
   });
+
+  // RFM Analysis & Churn Risk segmentation (computed against MAX(last_order_at) for accurate cohorts)
+  app.get('/api/internal/crm/rfm', async (_req, res) => {
+    try {
+      const { rows } = await pool.query(`
+        WITH ref AS (
+          SELECT COALESCE(MAX(last_order_at), CURRENT_DATE) AS ref_date FROM internal_customers
+        ),
+        base AS (
+          SELECT
+            c.id,
+            c.customer_code,
+            COALESCE(c.segment, 'Khác') AS original_segment,
+            COALESCE(c.acquired_channel, 'Khác') AS acquired_channel,
+            TO_CHAR(c.last_order_at, 'YYYY-MM-DD') AS last_order_at,
+            c.total_orders::int AS total_orders,
+            c.total_spend::double precision AS total_spend,
+            c.ward_osm_id,
+            COALESCE(w.name, c.ward_name_raw) AS ward_name,
+            GREATEST(0, (ref.ref_date - COALESCE(c.last_order_at, ref.ref_date)))::int AS recency_days,
+            TO_CHAR(ref.ref_date, 'YYYY-MM-DD') AS ref_date
+          FROM internal_customers c
+          CROSS JOIN ref
+          LEFT JOIN wards w ON w.osm_id = c.ward_osm_id
+        ),
+        scored AS (
+          SELECT
+            *,
+            NTILE(5) OVER (ORDER BY recency_days DESC, total_spend ASC)::int AS r_score,
+            NTILE(5) OVER (ORDER BY total_orders ASC, total_spend ASC)::int AS f_score,
+            NTILE(5) OVER (ORDER BY total_spend ASC, total_orders ASC)::int AS m_score
+          FROM base
+        )
+        SELECT
+          *,
+          CASE
+            WHEN r_score >= 4 AND f_score >= 4 AND m_score >= 4 THEN 'Champions'
+            WHEN r_score >= 3 AND f_score >= 3 THEN 'Loyal'
+            WHEN r_score <= 2 AND (f_score >= 3 OR m_score >= 4) THEN 'At Risk'
+            WHEN r_score >= 4 AND f_score <= 2 THEN 'New Potential'
+            WHEN r_score <= 2 AND f_score <= 2 THEN 'Hibernating'
+            ELSE 'Developing'
+          END AS rfm_key
+        FROM scored
+        ORDER BY
+          CASE
+            WHEN r_score <= 2 AND (f_score >= 3 OR m_score >= 4) THEN 0
+            WHEN r_score >= 4 AND f_score >= 4 AND m_score >= 4 THEN 1
+            ELSE 2
+          END,
+          total_spend DESC;
+      `);
+
+      const META = {
+        Champions: { label: 'Khách chủ lực', action: 'Giữ VIP, tặng đặc quyền & chương trình giới thiệu bạn bè', color: '#14532d', badge: 'g' },
+        Loyal: { label: 'Trung thành', action: 'Upsell combo giá trị cao & tích điểm định kỳ', color: '#0f766e', badge: 'b' },
+        'At Risk': { label: 'Nguy cơ rời bỏ', action: 'Gửi voucher kéo lại ngay qua Zalo OA / SMS trong 7 ngày', color: '#be123c', badge: 'r' },
+        'New Potential': { label: 'Mới tiềm năng', action: 'Chăm sóc 30 ngày đầu để chốt đơn thứ 2', color: '#2563eb', badge: 'b' },
+        Developing: { label: 'Đang phát triển', action: 'Đề xuất ưu đãi mua lặp lại theo mùa vụ', color: '#d97706', badge: 'a' },
+        Hibernating: { label: 'Ngủ đông', action: 'Remarketing chi phí thấp hoặc tách khỏi tệp ads chính', color: '#64748b', badge: 's' },
+      };
+
+      const aggMap = new Map();
+      for (const k of Object.keys(META)) {
+        aggMap.set(k, { key: k, ...META[k], customers: 0, total_spend: 0, avg_recency: 0, avg_orders: 0 });
+      }
+      const customers = rows.map((r) => {
+        const m = META[r.rfm_key] || META.Developing;
+        const a = aggMap.get(r.rfm_key) || aggMap.get('Developing');
+        a.customers++;
+        a.total_spend += Number(r.total_spend || 0);
+        a.avg_recency += Number(r.recency_days || 0);
+        a.avg_orders += Number(r.total_orders || 0);
+        return {
+          ...r,
+          rfm_label: m.label,
+          rfm_badge: m.badge,
+          rfm_action: m.action,
+          rfm_code: `${r.r_score}${r.f_score}${r.m_score}`,
+        };
+      });
+
+      const segments = Array.from(aggMap.values())
+        .filter((a) => a.customers > 0)
+        .map((a) => ({
+          ...a,
+          avg_ltv: Math.round(a.total_spend / a.customers),
+          avg_recency: Math.round(a.avg_recency / a.customers),
+          avg_orders: Number((a.avg_orders / a.customers).toFixed(1)),
+        }))
+        .sort((a, b) => b.total_spend - a.total_spend);
+
+      res.json({
+        reference_date: rows[0]?.ref_date || null,
+        total_customers: customers.length,
+        churn_risk_count: aggMap.get('At Risk').customers,
+        churn_risk_revenue: Math.round(aggMap.get('At Risk').total_spend),
+        segments,
+        customers,
+      });
+    } catch (err) {
+      res.status(500).json({ error: err.message });
+    }
+  });
 }
