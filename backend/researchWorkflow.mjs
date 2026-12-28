@@ -602,7 +602,9 @@ function buildLocalReportMarkdown({ project, ranking, survey, internalSummary })
       : `- *Chưa thu thập phiếu khảo sát sơ cấp.* Nhập CSV ở Bước 3 để ghép phản hồi thực tế vào địa bàn.`,
     ``,
     `### 3.3. Đối chiếu Hồ sơ Nội bộ (Internal Databases)`,
-    internalSummary.stores > 0 || internalSummary.sales_rows > 0
+    internalSummary.locked
+      ? `- *Dữ liệu nội bộ đang được bảo vệ bằng mật khẩu.* Đăng nhập tại Cổng Nội bộ (\`/internal\`) rồi tạo lại báo cáo nếu muốn đối chiếu doanh thu thực tế.`
+      : internalSummary.stores > 0 || internalSummary.sales_rows > 0
       ? `- Đang lưu **${internalSummary.stores} cửa hàng nội bộ**, **${internalSummary.sales_rows} dòng doanh thu tháng** (tổng doanh thu **${fmt(internalSummary.revenue)} đ**).`
       : `- *Chưa có dữ liệu giao dịch nội bộ.*`,
     ``,
@@ -649,14 +651,15 @@ async function synthesizeWithBedrock({ project, ranking, survey, internalSummary
   return text ? { markdown: text, model: `bedrock:${model}` } : null;
 }
 
-export function registerResearchRoutes(app, pool) {
+export function registerResearchRoutes(app, pool, getInternalUser = () => null) {
   pool.query(`
     ALTER TABLE research_projects ADD COLUMN IF NOT EXISTS target_keyword TEXT NOT NULL DEFAULT '';
     ALTER TABLE research_projects ADD COLUMN IF NOT EXISTS demographic_focus TEXT NOT NULL DEFAULT 'all';
   `).catch(() => {});
 
   // Step 2 & 3: Live Data Quality & Secondary Source Audit
-  app.get('/api/research/data-quality', async (_req, res) => {
+  app.get('/api/research/data-quality', async (req, res) => {
+    const isInternalAuthed = Boolean(getInternalUser(req));
     try {
       const { rows } = await pool.query(`
         SELECT
@@ -685,11 +688,22 @@ export function registerResearchRoutes(app, pool) {
           (SELECT COUNT(*)::int FROM nightlights_grid WHERE ward_osm_id IS NOT NULL) AS ntl_matched,
           (SELECT COUNT(*)::int FROM cell_towers) AS bts_total,
           (SELECT COUNT(*)::int FROM cell_towers WHERE ward_osm_id IS NOT NULL) AS bts_matched,
-          (SELECT COALESCE(SUM(population), 0)::bigint FROM wards) AS total_population,
-          (SELECT COUNT(*)::int FROM internal_stores) AS internal_stores,
-          (SELECT COUNT(*)::int FROM internal_sales_monthly) AS internal_sales_rows
+          (SELECT COALESCE(SUM(population), 0)::bigint FROM wards) AS total_population
       `);
       const q = rows[0];
+      if (isInternalAuthed) {
+        const iRes = await pool.query(`
+          SELECT
+            (SELECT COUNT(*)::int FROM internal_stores) AS internal_stores,
+            (SELECT COUNT(*)::int FROM internal_sales_monthly) AS internal_sales_rows
+        `);
+        q.internal_stores = iRes.rows[0].internal_stores;
+        q.internal_sales_rows = iRes.rows[0].internal_sales_rows;
+      } else {
+        q.internal_stores = null;
+        q.internal_sales_rows = null;
+        q.internal_locked = true;
+      }
       const sources = [
         { name: 'OpenStreetMap PBF', period: '2026', role: 'Ranh giới, đường, PoI, DN', relevant: 'Cao', accurate: 'Cao', current: 'Cao', impartial: 'Cao', status: 'ok' },
         { name: 'Overture Maps Places & Land Use', period: '2026-12', role: '28.600 PoI, 1.348 DN, 127 KCN', relevant: 'Cao', accurate: 'Cao', current: 'Rất mới', impartial: 'Cao', status: 'ok' },
@@ -985,10 +999,13 @@ export function registerResearchRoutes(app, pool) {
       const pRes = await pool.query(`SELECT * FROM research_projects WHERE id = $1`, [id]);
       if (!pRes.rows.length) return res.status(404).json({ error: 'Không tìm thấy dự án.' });
       const project = pRes.rows[0];
+      const isInternalAuthed = Boolean(getInternalUser(req));
       const [ranking, survey, intRes] = await Promise.all([
         computeProjectTopWards(pool, project, 10),
         getSurveySummary(pool, id),
-        pool.query(`SELECT (SELECT COUNT(*)::int FROM internal_stores) AS stores, (SELECT COUNT(*)::int FROM internal_sales_monthly) AS sales_rows, (SELECT COALESCE(SUM(revenue), 0)::double precision FROM internal_sales_monthly) AS revenue`),
+        isInternalAuthed
+          ? pool.query(`SELECT (SELECT COUNT(*)::int FROM internal_stores) AS stores, (SELECT COUNT(*)::int FROM internal_sales_monthly) AS sales_rows, (SELECT COALESCE(SUM(revenue), 0)::double precision FROM internal_sales_monthly) AS revenue`)
+          : Promise.resolve({ rows: [{ stores: 0, sales_rows: 0, revenue: 0, locked: true }] }),
       ]);
       const internalSummary = intRes.rows[0];
 

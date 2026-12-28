@@ -171,6 +171,7 @@ export default function ChatDrawer({
       const res = await fetch(`${apiUrl}/api/chat`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
         body: JSON.stringify({
           messages: nextHistory.slice(-12).map((m) => ({ role: m.role, content: m.content })),
           mapState,

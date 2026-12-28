@@ -192,8 +192,11 @@ resource "aws_instance" "app" {
     llm_model          = var.llm_model
     gemini_api_key     = var.gemini_api_key
     bedrock_api_key    = var.bedrock_api_key
-    openai_api_key     = var.openai_api_key
-    openai_base_url    = var.openai_base_url
+    openai_api_key          = var.openai_api_key
+    openai_base_url         = var.openai_base_url
+    internal_admin_user     = var.internal_admin_user
+    internal_admin_password = var.internal_admin_password
+    internal_session_secret = var.internal_session_secret
   })
 
   tags = {

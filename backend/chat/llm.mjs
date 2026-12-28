@@ -48,7 +48,7 @@ function toGeminiSchema(schema) {
   return out;
 }
 
-async function runGemini(messages, mapState, pool) {
+async function runGemini(messages, mapState, pool, isInternalAuthed = false) {
   const apiKey = process.env.GEMINI_API_KEY;
   const model = process.env.LLM_MODEL || 'gemini-2.5-flash';
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`;
@@ -64,7 +64,7 @@ async function runGemini(messages, mapState, pool) {
     parameters: toGeminiSchema(t.parameters),
   }));
 
-  const ctx = { pool, mapActions: [], overlays: [], charts: [], toolTrace: [] };
+  const ctx = { pool, mapActions: [], overlays: [], charts: [], toolTrace: [], isInternalAuthed };
   let finalReply = '';
 
   for (let step = 0; step < 5; step++) {
@@ -122,7 +122,7 @@ async function runGemini(messages, mapState, pool) {
   };
 }
 
-async function runOpenAI(messages, mapState, pool) {
+async function runOpenAI(messages, mapState, pool, isInternalAuthed = false) {
   const apiKey = process.env.OPENAI_API_KEY;
   const baseUrl = (process.env.OPENAI_BASE_URL || 'https://api.openai.com/v1').replace(/\/$/, '');
   const model = process.env.LLM_MODEL || 'gpt-4o-mini';
@@ -144,7 +144,7 @@ async function runOpenAI(messages, mapState, pool) {
     },
   }));
 
-  const ctx = { pool, mapActions: [], overlays: [], charts: [], toolTrace: [] };
+  const ctx = { pool, mapActions: [], overlays: [], charts: [], toolTrace: [], isInternalAuthed };
   let finalReply = '';
 
   for (let step = 0; step < 5; step++) {
@@ -214,10 +214,10 @@ function detectPoiCategory(text) {
   return null;
 }
 
-async function runLocalCopilot(messages, mapState, pool) {
+async function runLocalCopilot(messages, mapState, pool, isInternalAuthed = false) {
   const userText = String(messages[messages.length - 1]?.content || '').trim();
   const low = userText.toLowerCase();
-  const ctx = { pool, mapActions: [], overlays: [], charts: [], toolTrace: [] };
+  const ctx = { pool, mapActions: [], overlays: [], charts: [], toolTrace: [], isInternalAuthed };
   const call = async (name, args) => {
     ctx.toolTrace.push({ name, args });
     return executeTool(name, args, ctx);
@@ -476,7 +476,7 @@ async function runLocalCopilot(messages, mapState, pool) {
   ].join('\n'));
 }
 
-async function runBedrock(messages, mapState, pool) {
+async function runBedrock(messages, mapState, pool, isInternalAuthed = false) {
   const apiKey = process.env.BEDROCK_API_KEY;
   const region = process.env.AWS_REGION || 'ap-southeast-1';
   const model = process.env.LLM_MODEL || 'global.anthropic.claude-sonnet-4-6';
@@ -502,7 +502,7 @@ async function runBedrock(messages, mapState, pool) {
     })),
   };
 
-  const ctx = { pool, mapActions: [], overlays: [], charts: [], toolTrace: [] };
+  const ctx = { pool, mapActions: [], overlays: [], charts: [], toolTrace: [], isInternalAuthed };
   let finalReply = '';
 
   for (let step = 0; step < 6; step++) {
@@ -567,16 +567,16 @@ async function runBedrock(messages, mapState, pool) {
   };
 }
 
-export async function handleChat({ messages, mapState, pool }) {
+export async function handleChat({ messages, mapState, pool, isInternalAuthed = false }) {
   const status = getLlmStatus();
   if (status.mode === 'bedrock') {
-    return runBedrock(messages, mapState, pool);
+    return runBedrock(messages, mapState, pool, isInternalAuthed);
   }
   if (status.mode === 'gemini') {
-    return runGemini(messages, mapState, pool);
+    return runGemini(messages, mapState, pool, isInternalAuthed);
   }
   if (status.mode === 'openai') {
-    return runOpenAI(messages, mapState, pool);
+    return runOpenAI(messages, mapState, pool, isInternalAuthed);
   }
-  return runLocalCopilot(messages, mapState, pool);
+  return runLocalCopilot(messages, mapState, pool, isInternalAuthed);
 }

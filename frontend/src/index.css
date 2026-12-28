@@ -2851,3 +2851,300 @@ select {
 .id-del-btn { display: inline-flex; align-items: center; gap: 4px; border: 1px solid #fda4af; background: #fff1f2; color: #be123c; border-radius: 6px; padding: 4px 8px; font-size: 11px; font-weight: 600; cursor: pointer; }
 .id-del-btn:hover { background: #ffe4e6; }
 @media (max-width: 1180px) { .id-kpi-row { grid-template-columns: repeat(2, 1fr); } .id-grid-2, .id-import-grid { grid-template-columns: 1fr; } }
+
+/* =====================================================================
+   Standalone Internal Portal (/internal) — Auth Gate & Secure Workspace
+   ===================================================================== */
+.ip-shell {
+  min-height: 100vh;
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: radial-gradient(circle at 18% 18%, #0f3a27 0%, #0d2219 52%, #07140f 100%);
+}
+
+.ip-center-card {
+  background: #ffffff;
+  border-radius: 14px;
+  padding: 36px 44px;
+  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.35);
+}
+
+.ip-login-wrap {
+  width: 100%;
+  max-width: 440px;
+}
+
+.ip-back-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 14px;
+  padding: 6px 12px;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  color: #ecfdf5;
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 0.15s;
+}
+
+.ip-back-link:hover {
+  background: rgba(255, 255, 255, 0.16);
+}
+
+.ip-login-card {
+  background: #ffffff;
+  border-radius: 16px;
+  padding: 30px 28px 24px;
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.42);
+  border-top: 4px solid #b45309;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.ip-login-brand {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.ip-login-icon {
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
+  background: linear-gradient(135deg, #14532d 0%, #0f766e 100%);
+  color: #fef3c7;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.ip-login-eyebrow {
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: #b45309;
+}
+
+.ip-login-title {
+  margin: 2px 0 0;
+  font-size: 21px;
+  font-weight: 800;
+  color: #0f172a;
+}
+
+.ip-login-desc {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: #475569;
+}
+
+.ip-login-error {
+  background: #fef2f2;
+  color: #b91c1c;
+  border: 1px solid #fecaca;
+  border-radius: 9px;
+  padding: 9px 12px;
+  font-size: 12.5px;
+  font-weight: 500;
+}
+
+.ip-field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #334155;
+}
+
+.ip-input-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.ip-input-ico {
+  position: absolute;
+  left: 11px;
+  color: #64748b;
+  pointer-events: none;
+}
+
+.ip-input-wrap input {
+  width: 100%;
+  padding: 10px 38px 10px 34px;
+  border: 1px solid #cbd5e1;
+  border-radius: 9px;
+  font-size: 13.5px;
+  color: #0f172a;
+  background: #f8fafc;
+  outline: none;
+  transition: border-color 0.15s, background 0.15s, box-shadow 0.15s;
+}
+
+.ip-input-wrap input:focus {
+  border-color: #14532d;
+  background: #ffffff;
+  box-shadow: 0 0 0 3px rgba(20, 83, 45, 0.12);
+}
+
+.ip-eye-btn {
+  position: absolute;
+  right: 8px;
+  border: none;
+  background: transparent;
+  color: #64748b;
+  padding: 4px;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+}
+
+.ip-submit-btn {
+  margin-top: 4px;
+  padding: 11px 16px;
+  border: none;
+  border-radius: 10px;
+  background: linear-gradient(135deg, #14532d 0%, #0f766e 100%);
+  color: #ffffff;
+  font-size: 13.5px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: opacity 0.15s, transform 0.1s;
+}
+
+.ip-submit-btn:hover:not(:disabled) {
+  opacity: 0.94;
+}
+
+.ip-submit-btn:disabled {
+  opacity: 0.65;
+  cursor: not-allowed;
+}
+
+.ip-login-foot {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  color: #64748b;
+  border-top: 1px solid #e2e8f0;
+  padding-top: 12px;
+}
+
+.ip-authed-root {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100vh;
+  background: #f8fafc;
+}
+
+.ip-topbar {
+  height: 54px;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 18px;
+  background: #0d2219;
+  color: #ffffff;
+  border-bottom: 2px solid #b45309;
+  gap: 12px;
+}
+
+.ip-topbar-left,
+.ip-topbar-right {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.ip-nav-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 11px;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.08);
+  color: #ecfdf5;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.ip-nav-back:hover {
+  background: rgba(255, 255, 255, 0.16);
+}
+
+.ip-topbar-divider {
+  width: 1px;
+  height: 20px;
+  background: rgba(255, 255, 255, 0.18);
+}
+
+.ip-topbar-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.ip-badge {
+  font-size: 10.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(16, 185, 129, 0.2);
+  color: #6ee7b7;
+  border: 1px solid rgba(16, 185, 129, 0.35);
+}
+
+.ip-user-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: #d1fae5;
+  padding: 5px 10px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.ip-logout-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 11px;
+  border: 1px solid rgba(251, 113, 133, 0.45);
+  border-radius: 8px;
+  background: rgba(190, 18, 60, 0.22);
+  color: #fecdd3;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.ip-logout-btn:hover {
+  background: rgba(190, 18, 60, 0.38);
+}
+
+.ip-authed-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}

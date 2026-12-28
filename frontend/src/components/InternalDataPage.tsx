@@ -135,6 +135,7 @@ interface InternalSummary {
 interface InternalDataPageProps {
   apiUrl: string;
   onSelectWardOnMap: (osmId: number) => void;
+  onUnauthorized?: () => void;
 }
 
 type DatasetType = 'stores' | 'sales' | 'inventory' | 'customers';
@@ -210,7 +211,7 @@ function previewCsv(text: string): { headers: string[]; rows: string[][] } {
   return { headers: lines[0] || [], rows: lines.slice(1) };
 }
 
-export default function InternalDataPage({ apiUrl, onSelectWardOnMap }: InternalDataPageProps) {
+export default function InternalDataPage({ apiUrl, onSelectWardOnMap, onUnauthorized }: InternalDataPageProps) {
   const [subTab, setSubTab] = useState<'overview' | 'import' | 'batches'>('overview');
   const [summary, setSummary] = useState<InternalSummary | null>(null);
   const [schemas, setSchemas] = useState<Record<DatasetType, DatasetSchema> | null>(null);
@@ -238,15 +239,35 @@ export default function InternalDataPage({ apiUrl, onSelectWardOnMap }: Internal
     setLoading(true);
     try {
       const [sRes, scRes] = await Promise.all([
-        fetch(`${apiUrl}/api/internal/summary`),
-        fetch(`${apiUrl}/api/internal/schemas`),
+        fetch(`${apiUrl}/api/internal/summary`, { credentials: 'include' }),
+        fetch(`${apiUrl}/api/internal/schemas`, { credentials: 'include' }),
       ]);
+      if (sRes.status === 401 || scRes.status === 401) {
+        onUnauthorized?.();
+        return;
+      }
       if (sRes.ok) setSummary(await sRes.json());
       if (scRes.ok) setSchemas(await scRes.json());
     } finally {
       setLoading(false);
     }
-  }, [apiUrl]);
+  }, [apiUrl, onUnauthorized]);
+
+  const downloadTemplate = async (type: DatasetType) => {
+    const res = await fetch(`${apiUrl}/api/internal/templates/${type}`, { credentials: 'include' });
+    if (res.status === 401) {
+      onUnauthorized?.();
+      return;
+    }
+    if (!res.ok) return;
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `mau_${type}_ninh_binh.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
 
   useEffect(() => {
     loadAll();
@@ -295,6 +316,7 @@ export default function InternalDataPage({ apiUrl, onSelectWardOnMap }: Internal
       const res = await fetch(`${apiUrl}/api/internal/import`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
         body: JSON.stringify({
           dataset_type: datasetType,
           file_name: fileName || `import_${datasetType}.csv`,
@@ -305,6 +327,10 @@ export default function InternalDataPage({ apiUrl, onSelectWardOnMap }: Internal
         }),
       });
       const data = await res.json();
+      if (res.status === 401) {
+        onUnauthorized?.();
+        return;
+      }
       if (!res.ok) {
         setImportResult({ error: data.error || 'Import thất bại.', errors: data.errors, skipped: data.skipped });
       } else {
@@ -321,7 +347,11 @@ export default function InternalDataPage({ apiUrl, onSelectWardOnMap }: Internal
   const handleSeedDemo = async () => {
     setSeeding(true);
     try {
-      const res = await fetch(`${apiUrl}/api/internal/seed-demo`, { method: 'POST' });
+      const res = await fetch(`${apiUrl}/api/internal/seed-demo`, { method: 'POST', credentials: 'include' });
+      if (res.status === 401) {
+        onUnauthorized?.();
+        return;
+      }
       if (res.ok) {
         await loadAll();
         setSubTab('overview');
@@ -332,7 +362,11 @@ export default function InternalDataPage({ apiUrl, onSelectWardOnMap }: Internal
   };
 
   const handleDeleteBatch = async (id: number) => {
-    const res = await fetch(`${apiUrl}/api/internal/batches/${id}`, { method: 'DELETE' });
+    const res = await fetch(`${apiUrl}/api/internal/batches/${id}`, { method: 'DELETE', credentials: 'include' });
+    if (res.status === 401) {
+      onUnauthorized?.();
+      return;
+    }
     if (res.ok) await loadAll();
   };
 
@@ -397,9 +431,9 @@ export default function InternalDataPage({ apiUrl, onSelectWardOnMap }: Internal
             </div>
             <div className="id-tpl-row">
               {(['stores', 'sales', 'inventory', 'customers'] as DatasetType[]).map((t) => (
-                <a key={t} className="id-tpl-link" href={`${apiUrl}/api/internal/templates/${t}`} download>
+                <button key={t} type="button" className="id-tpl-link" onClick={() => downloadTemplate(t)}>
                   <Download size={13} /> Mẫu {TYPE_LABELS[t]}
-                </a>
+                </button>
               ))}
             </div>
           </div>
@@ -622,9 +656,9 @@ export default function InternalDataPage({ apiUrl, onSelectWardOnMap }: Internal
                 </div>
 
                 <div style={{ margin: '12px 0' }}>
-                  <a className="id-btn" href={`${apiUrl}/api/internal/templates/${datasetType}`} download>
+                  <button type="button" className="id-btn" onClick={() => downloadTemplate(datasetType)}>
                     <Download size={14} /> Tải file CSV mẫu ({TYPE_LABELS[datasetType]})
-                  </a>
+                  </button>
                 </div>
 
                 <label className="id-dropzone">

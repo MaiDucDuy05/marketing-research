@@ -4,6 +4,7 @@ import cors from 'cors';
 import pg from 'pg';
 import dotenv from 'dotenv';
 import { getLlmStatus, handleChat } from './chat/llm.mjs';
+import { initAuth, registerAuthRoutes, requireInternalAuth, getInternalUserFromReq } from './auth.mjs';
 import { registerInternalRoutes } from './internalRecords.mjs';
 import { registerResearchRoutes } from './researchWorkflow.mjs';
 
@@ -25,11 +26,12 @@ const corsOrigins = (process.env.CORS_ORIGIN || '')
   .split(',')
   .map((s) => s.trim())
   .filter(Boolean);
-app.use(cors(corsOrigins.length ? { origin: corsOrigins } : undefined));
+app.use(cors({ origin: corsOrigins.length ? corsOrigins : true, credentials: true }));
 app.use(express.json({ limit: '15mb' }));
 
-registerInternalRoutes(app, pool);
-registerResearchRoutes(app, pool);
+registerAuthRoutes(app, pool);
+registerInternalRoutes(app, pool, requireInternalAuth);
+registerResearchRoutes(app, pool, getInternalUserFromReq);
 
 app.get('/api/health', async (_req, res) => {
   try {
@@ -1174,12 +1176,21 @@ app.post('/api/chat', async (req, res) => {
     if (messages.length === 0) {
       return res.status(400).json({ error: 'Thiếu nội dung hội thoại (messages).' });
     }
-    const result = await handleChat({ messages, mapState, pool });
+    const result = await handleChat({
+      messages,
+      mapState,
+      pool,
+      isInternalAuthed: Boolean(getInternalUserFromReq(req)),
+    });
     res.json(result);
   } catch (err) {
     console.error('Chat error:', err);
     res.status(500).json({ error: err.message || 'Lỗi xử lý chatbot.' });
   }
+});
+
+await initAuth(pool).catch((err) => {
+  console.error('[auth] initAuth failed:', err.message);
 });
 
 app.listen(PORT, () => {

@@ -918,6 +918,13 @@ export async function executeTool(name, args, ctx) {
   }
 
   if (name === 'get_internal_records') {
+    if (!ctx.isInternalAuthed) {
+      return {
+        locked: true,
+        has_data: false,
+        message: 'Dữ liệu nội bộ được bảo vệ bằng mật khẩu. Vui lòng đăng nhập tại Cổng Dữ liệu nội bộ (/internal) để xem hoặc phân tích.',
+      };
+    }
     const scope = String(args?.scope || 'overview');
     const lim = Math.max(1, Math.min(20, Number(args?.limit) || 10));
     const demoRes = await pool.query(`

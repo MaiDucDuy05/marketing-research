@@ -7,9 +7,9 @@ import {
   ChevronDown,
   ClipboardCheck,
   Database,
-  FileSpreadsheet,
   Globe,
   Layers,
+  Lock,
   Map as MapIcon,
   MapPin,
   PanelLeftClose,
@@ -24,7 +24,7 @@ import {
 } from 'lucide-react';
 import MapView from './components/MapView';
 import AnalyticsPage from './components/AnalyticsPage';
-import InternalDataPage from './components/InternalDataPage';
+import InternalPortal from './components/InternalPortal';
 import ResearchPage from './components/ResearchPage';
 import ChatDrawer from './components/ChatDrawer';
 import type {
@@ -49,11 +49,16 @@ const API_URL =
 const WEMAP_TOKEN = import.meta.env.VITE_WEMAP_TOKEN || '';
 
 type WardSortKey = 'population' | 'rwi' | 'poi' | 'company';
-type AppPage = 'map' | 'analytics' | 'data' | 'internal' | 'research';
+type AppPage = 'map' | 'analytics' | 'data' | 'research';
+
+function isInternalPathname(): boolean {
+  const p = window.location.pathname;
+  return p === '/internal' || p.startsWith('/internal/');
+}
 
 function getInitialPage(): AppPage {
   const h = window.location.hash.replace('#', '');
-  if (h === 'analytics' || h === 'data' || h === 'internal' || h === 'research') return h;
+  if (h === 'analytics' || h === 'data' || h === 'research') return h;
   return 'map';
 }
 
@@ -79,6 +84,14 @@ function safeHref(url: string | null): string | null {
 }
 
 export default function App() {
+  const [inInternalPortal, setInInternalPortal] = useState<boolean>(() => {
+    if (isInternalPathname()) return true;
+    if (window.location.hash === '#internal') {
+      window.history.replaceState(null, '', '/internal');
+      return true;
+    }
+    return false;
+  });
   const [page, setPage] = useState<AppPage>(getInitialPage);
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [activeTab, setActiveTab] = useState<'layers' | 'analytics' | 'wards'>('layers');
@@ -148,24 +161,63 @@ export default function App() {
   const [resetSignal, setResetSignal] = useState(0);
 
   const navigatePage = (next: AppPage) => {
+    if (inInternalPortal) {
+      window.history.pushState(null, '', `/#${next}`);
+      setInInternalPortal(false);
+    } else {
+      window.location.hash = next;
+    }
     setPage(next);
-    window.location.hash = next;
     if (next === 'map') {
+      requestAnimationFrame(() => window.dispatchEvent(new Event('resize')));
+    }
+  };
+
+  const openInternalPortal = () => {
+    window.history.pushState(null, '', '/internal');
+    setInInternalPortal(true);
+  };
+
+  const goBackPublic = (targetPage: AppPage = 'map') => {
+    window.history.pushState(null, '', targetPage === 'map' ? '/' : `/#${targetPage}`);
+    setInInternalPortal(false);
+    setPage(targetPage);
+    if (targetPage === 'map') {
       requestAnimationFrame(() => window.dispatchEvent(new Event('resize')));
     }
   };
 
   useEffect(() => {
     const onHash = () => {
+      if (window.location.hash === '#internal') {
+        window.history.replaceState(null, '', '/internal');
+        setInInternalPortal(true);
+        return;
+      }
+      if (isInternalPathname()) {
+        setInInternalPortal(true);
+        return;
+      }
       const next = getInitialPage();
+      setInInternalPortal(false);
       setPage(next);
       if (next === 'map') requestAnimationFrame(() => window.dispatchEvent(new Event('resize')));
     };
+    const onPop = () => {
+      setInInternalPortal(isInternalPathname());
+      setPage(getInitialPage());
+      requestAnimationFrame(() => window.dispatchEvent(new Event('resize')));
+    };
     window.addEventListener('hashchange', onHash);
-    return () => window.removeEventListener('hashchange', onHash);
+    window.addEventListener('popstate', onPop);
+    return () => {
+      window.removeEventListener('hashchange', onHash);
+      window.removeEventListener('popstate', onPop);
+    };
   }, []);
 
   useEffect(() => {
+    if (inInternalPortal && wardsList.length > 0) return;
     fetch(`${API_URL}/api/analytics/summary`)
       .then((r) => r.json())
       .then(setSummary)
@@ -364,6 +416,19 @@ export default function App() {
     </label>
   );
 
+  if (inInternalPortal) {
+    return (
+      <InternalPortal
+        apiUrl={API_URL}
+        onBackPublic={() => goBackPublic('map')}
+        onSelectWardOnMap={(osmId) => {
+          goBackPublic('map');
+          setTimeout(() => jumpToWardFromReport(osmId), 80);
+        }}
+      />
+    );
+  }
+
   return (
     <div className="root-layout">
       {/* Persistent Slim Top Navigation Bar */}
@@ -398,10 +463,11 @@ export default function App() {
             <Database size={14} /> Dữ liệu &amp; Kiến trúc
           </button>
           <button
-            className={`nav-link ${page === 'internal' ? 'active' : ''}`}
-            onClick={() => navigatePage('internal')}
+            className="nav-link"
+            onClick={openInternalPortal}
+            title="Mở trang riêng Cổng Dữ liệu nội bộ (yêu cầu đăng nhập)"
           >
-            <FileSpreadsheet size={14} /> Dữ liệu nội bộ
+            <Lock size={13} /> Cổng nội bộ
           </button>
           <button
             className={`nav-link ${page === 'research' ? 'active' : ''}`}
@@ -1413,10 +1479,6 @@ export default function App() {
             </div>
           </div>
         ))}
-
-      {page === 'internal' && (
-        <InternalDataPage apiUrl={API_URL} onSelectWardOnMap={jumpToWardFromReport} />
-      )}
 
       {page === 'research' && (
         <ResearchPage

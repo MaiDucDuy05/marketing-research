@@ -121,3 +121,23 @@ variable "bucket_force_destroy" {
   type        = bool
   default     = true
 }
+
+variable "internal_admin_user" {
+  description = "Initial admin username for /internal portal"
+  type        = string
+  default     = "admin"
+}
+
+variable "internal_admin_password" {
+  description = "Strong password for /internal portal login (alphanumeric + -_)"
+  type        = string
+  default     = ""
+  sensitive   = true
+}
+
+variable "internal_session_secret" {
+  description = "Random secret used to sign HttpOnly session cookies for /internal"
+  type        = string
+  default     = ""
+  sensitive   = true
+}

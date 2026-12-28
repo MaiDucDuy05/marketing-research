@@ -459,7 +459,10 @@ export async function runDemoSeed(pool) {
   }
 }
 
-export function registerInternalRoutes(app, pool) {
+export function registerInternalRoutes(app, pool, requireAuth) {
+  if (typeof requireAuth === 'function') {
+    app.use('/api/internal', requireAuth);
+  }
   // List schemas + column mapping specs
   app.get('/api/internal/schemas', (_req, res) => {
     res.json(DATASET_SCHEMAS);
