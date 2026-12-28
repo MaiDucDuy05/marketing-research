@@ -3555,3 +3555,51 @@ select {
 .trade-cmp-row.head { font-weight: 700; color: #1e40af; border-bottom: 1px solid #bfdbfe; padding-bottom: 3px; margin-bottom: 2px; }
 .trade-cmp-row b { text-align: right; font-variant-numeric: tabular-nums; }
 .trade-cmp-row.head span:nth-child(2), .trade-cmp-row.head span:nth-child(3) { text-align: right; }
+
+/* Print-ready executive PDF export (@media print) */
+@media print {
+  .topbar,
+  .sidebar,
+  .chat-drawer,
+  .no-print,
+  .ip-topbar,
+  .id-tabs-bar,
+  .id-filter-bar,
+  .trade-panel,
+  .map-hud-left,
+  .map-hud-right {
+    display: none !important;
+  }
+  html,
+  body,
+  #root,
+  .root-layout,
+  .ip-authed-root,
+  .ip-authed-body,
+  .page-scroll {
+    height: auto !important;
+    overflow: visible !important;
+    background: #ffffff !important;
+  }
+  .page-container {
+    max-width: 100% !important;
+    padding: 0 !important;
+  }
+  .id-card,
+  .bento-card {
+    box-shadow: none !important;
+    border: 1px solid #cbd5e1 !important;
+    break-inside: avoid;
+    margin-bottom: 12px !important;
+  }
+  .data-table-wrap {
+    overflow: visible !important;
+  }
+  .id-table {
+    font-size: 10px !important;
+  }
+  @page {
+    size: A4 landscape;
+    margin: 12mm;
+  }
+}
