@@ -35,6 +35,7 @@ interface MarketingHubPageProps {
   apiUrl: string;
   wardsList: WardProps[];
   onSelectWardOnMap: (osmId: number) => void;
+  prefill?: { tab: 'compare' | 'campaign'; osmIds: number[]; ts: number } | null;
 }
 
 interface LeadItem {
@@ -127,7 +128,7 @@ function exportCsv(filename: string, headers: string[], rows: Array<Array<string
   URL.revokeObjectURL(url);
 }
 
-export default function MarketingHubPage({ apiUrl, wardsList, onSelectWardOnMap }: MarketingHubPageProps) {
+export default function MarketingHubPage({ apiUrl, wardsList, onSelectWardOnMap, prefill }: MarketingHubPageProps) {
   const [tab, setTab] = useState<'leads' | 'compare' | 'campaign'>('leads');
 
   const sortedWards = useMemo(
@@ -273,6 +274,17 @@ export default function MarketingHubPage({ apiUrl, wardsList, onSelectWardOnMap 
   useEffect(() => {
     if (tab === 'campaign' && !campResult) runCampaignPlan([]);
   }, [tab, campResult, runCampaignPlan]);
+
+  useEffect(() => {
+    if (!prefill || !prefill.osmIds.length) return;
+    setTab(prefill.tab);
+    if (prefill.tab === 'compare') {
+      setCompareIds(prefill.osmIds.slice(0, 4));
+    } else if (prefill.tab === 'campaign') {
+      setCampIds(prefill.osmIds);
+      runCampaignPlan(prefill.osmIds);
+    }
+  }, [prefill?.ts]);
 
   return (
     <div className="page-scroll">

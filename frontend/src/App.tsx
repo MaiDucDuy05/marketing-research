@@ -101,6 +101,11 @@ export default function App() {
     return false;
   });
   const [page, setPage] = useState<AppPage>(getInitialPage);
+  const [marketingPrefill, setMarketingPrefill] = useState<{
+    tab: 'compare' | 'campaign';
+    osmIds: number[];
+    ts: number;
+  } | null>(null);
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [activeTab, setActiveTab] = useState<'layers' | 'analytics' | 'wards'>('layers');
   const [basemapStyle, setBasemapStyle] = useState<BasemapStyle>('osm-bright');
@@ -1494,6 +1499,10 @@ export default function App() {
             data={chartsData}
             coastalData={coastalData}
             onSelectWardOnMap={jumpToWardFromReport}
+            onSendToMarketing={(tab, osmIds) => {
+              setMarketingPrefill({ tab, osmIds, ts: Date.now() });
+              navigatePage('marketing');
+            }}
           />
         ) : (
           <div className="page-scroll">
@@ -1523,6 +1532,7 @@ export default function App() {
           apiUrl={API_URL}
           wardsList={wardsList}
           onSelectWardOnMap={jumpToWardFromReport}
+          prefill={marketingPrefill}
         />
       )}
 
