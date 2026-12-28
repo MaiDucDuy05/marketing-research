@@ -9,7 +9,10 @@ export type LayerKey =
   | 'landUse'
   | 'connectivity'
   | 'nightlights'
-  | 'cellTowers';
+  | 'cellTowers'
+  | 'coastal'
+  | 'maritimeTraffic'
+  | 'ocean';
 
 export type PopulationMetric =
   | 'population'
@@ -34,6 +37,9 @@ export interface LayerVisibility {
   connectivity: boolean;
   nightlights: boolean;
   cellTowers: boolean;
+  coastal: boolean;
+  maritimeTraffic: boolean;
+  ocean: boolean;
 }
 
 export interface Map3DSettings {
@@ -125,6 +131,9 @@ export interface SummaryData {
     avg_ntl_2025?: string | number | null;
     ntl_growth_pct?: string | number | null;
     total_cell_towers?: number;
+    coastal_features?: number;
+    maritime_traffic_grid?: number;
+    ocean_grid?: number;
   };
   demographics?: {
     men: string | number;
@@ -293,6 +302,92 @@ export interface ChartsData {
     by_radio: Array<{ radio: string; towers: number }>;
     total_towers: number;
     total_samples: number;
+  };
+}
+
+export interface CoastalAnalytics {
+  area_split: {
+    province_total_km2: number;
+    land_wards_km2: number;
+    sea_estimated_km2: number;
+  };
+  features_summary: Array<{
+    feature_type: string;
+    count: number;
+    total_ha: number;
+    total_km: number;
+  }>;
+  coastal_wards: Array<{
+    osm_id: number;
+    name: string;
+    population: number;
+    area_km2: number;
+    rwi_mean: number | null;
+    digital_score: number | null;
+    lc_water_pct: number | null;
+    lc_wetland_pct: number | null;
+    lc_built_pct: number | null;
+    ntl_mean_2025: number | null;
+    industrial_area_ha: number | null;
+    dist_to_sea_km: number;
+    aquaculture_ha: number;
+    salt_pond_ha: number;
+    mangrove_ha: number;
+    port_pier_count: number;
+    ferry_count: number;
+    beach_count: number;
+    dyke_km: number;
+    protected_area_ha: number;
+  }>;
+  marine_monthly: Array<{
+    hub_name: string;
+    lat: number;
+    lng: number;
+    year: number;
+    month: number;
+    wave_height_avg_m: number | null;
+    wave_height_max_m: number | null;
+    swell_height_max_m: number | null;
+    wave_period_avg_s: number | null;
+    sst_avg_c: number | null;
+    high_wave_days: number;
+  }>;
+  marine_companies: Array<{
+    id: number;
+    name: string;
+    industry: string;
+    ward_name: string | null;
+    phone: string | null;
+    website: string | null;
+  }>;
+  gfw_summary: {
+    cells_total: number;
+    cells_in_nb_sea: number;
+    hours_total: number;
+    hours_in_nb_sea: number;
+    by_geartype: Array<{ geartype: string; hours: number; vessel_hits: number }>;
+    by_flag: Array<{ flag: string; hours: number }>;
+    monthly_fishing: Array<{ month: number; hours: number }>;
+    monthly_presence: Array<{ month: number; hours: number }>;
+  };
+  ocean_summary: {
+    cells_total: number;
+    cells_in_nb_sea: number;
+    avg_sst_c: number;
+    avg_salinity_psu: number;
+    min_salinity_psu: number;
+    avg_current_ms: number;
+    avg_chl: number;
+    max_chl: number;
+    monthly: Array<{
+      year: number;
+      month: number;
+      sst_c: number | null;
+      salinity_psu: number | null;
+      current_speed_ms: number | null;
+      ssh_m: number | null;
+      chlorophyll_mg_m3: number | null;
+    }>;
   };
 }
 

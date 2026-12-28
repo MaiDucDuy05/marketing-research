@@ -465,7 +465,7 @@ export default function MapView({
       if (selectedWardRef.current) compParams.set('ward_osm_id', String(selectedWardRef.current));
       if (companySearchRef.current.trim()) compParams.set('q', companySearchRef.current.trim());
 
-      const [provRes, wardsRes, compRes, rwiRes, landUseRes, connRes, cellRes] = await Promise.all([
+      const [provRes, wardsRes, compRes, rwiRes, landUseRes, connRes, cellRes, coastalRes, maritimeRes, oceanRes] = await Promise.all([
         fetch(`${apiUrl}/api/layers/province`).then((r) => r.json()),
         fetch(`${apiUrl}/api/layers/wards`).then((r) => r.json()),
         fetch(`${apiUrl}/api/layers/companies?${compParams.toString()}`).then((r) => r.json()),
@@ -473,6 +473,9 @@ export default function MapView({
         fetch(`${apiUrl}/api/layers/landuse`).then((r) => r.json()).catch(() => ({ type: 'FeatureCollection', features: [] })),
         fetch(`${apiUrl}/api/layers/connectivity?type=mobile`).then((r) => r.json()).catch(() => ({ type: 'FeatureCollection', features: [] })),
         fetch(`${apiUrl}/api/layers/cell-towers`).then((r) => r.json()).catch(() => ({ type: 'FeatureCollection', features: [] })),
+        fetch(`${apiUrl}/api/layers/coastal`).then((r) => r.json()).catch(() => ({ type: 'FeatureCollection', features: [] })),
+        fetch(`${apiUrl}/api/layers/maritime-traffic?minHours=2`).then((r) => r.json()).catch(() => ({ type: 'FeatureCollection', features: [] })),
+        fetch(`${apiUrl}/api/layers/ocean`).then((r) => r.json()).catch(() => ({ type: 'FeatureCollection', features: [] })),
       ]);
 
       if (!map.getSource('nb-wards')) {
@@ -489,6 +492,15 @@ export default function MapView({
       }
       if (!map.getSource('nb-cell-towers')) {
         map.addSource('nb-cell-towers', { type: 'geojson', data: cellRes });
+      }
+      if (!map.getSource('nb-coastal')) {
+        map.addSource('nb-coastal', { type: 'geojson', data: coastalRes });
+      }
+      if (!map.getSource('nb-maritime-traffic')) {
+        map.addSource('nb-maritime-traffic', { type: 'geojson', data: maritimeRes });
+      }
+      if (!map.getSource('nb-ocean')) {
+        map.addSource('nb-ocean', { type: 'geojson', data: oceanRes });
       }
       if (!map.getSource('nb-nightlights')) {
         map.addSource('nb-nightlights', {
@@ -1019,6 +1031,116 @@ export default function MapView({
         },
       });
 
+      // Nhóm B — Copernicus Marine Service (Ocean Grid ~9km, colored by Chlorophyll-a mg/m³)
+      map.addLayer({
+        id: 'layer-ocean-fill',
+        type: 'fill',
+        source: 'nb-ocean',
+        paint: {
+          'fill-color': [
+            'interpolate', ['linear'], ['coalesce', ['get', 'chlorophyll_mg_m3'], 0.3],
+            0.25, '#1e3a8a',
+            0.45, '#0284c7',
+            0.70, '#0d9488',
+            1.10, '#10b981',
+            1.50, '#84cc16',
+          ],
+          'fill-opacity': 0.58,
+          'fill-outline-color': 'rgba(255,255,255,0.22)',
+        },
+        layout: {
+          visibility: layersRef.current.ocean ? 'visible' : 'none',
+        },
+      });
+
+      // Nhóm B — Global Fishing Watch AIS Fishing Effort Heatmap (~1.1 km cells)
+      map.addLayer({
+        id: 'layer-maritime-traffic-fill',
+        type: 'fill',
+        source: 'nb-maritime-traffic',
+        paint: {
+          'fill-color': [
+            'interpolate', ['linear'], ['coalesce', ['get', 'hours'], 0],
+            2, '#fde68a',
+            10, '#fb923c',
+            30, '#ea580c',
+            80, '#dc2626',
+            160, '#7f1d1d',
+          ],
+          'fill-opacity': 0.78,
+        },
+        layout: {
+          visibility: layersRef.current.maritimeTraffic ? 'visible' : 'none',
+        },
+      });
+
+      // Nhóm A — Coastal Economy & Blue Infrastructure (OSM Overpass)
+      map.addLayer({
+        id: 'layer-coastal-fill',
+        type: 'fill',
+        source: 'nb-coastal',
+        filter: ['==', ['geometry-type'], 'Polygon'],
+        paint: {
+          'fill-color': [
+            'match', ['get', 'feature_type'],
+            'mangrove', '#065f46',
+            'wetland', '#0d9488',
+            'protected_area', '#15803d',
+            'beach', '#f59e0b',
+            'aquaculture', '#0284c7',
+            'salt_pond', '#cbd5e1',
+            '#38bdf8',
+          ],
+          'fill-opacity': 0.42,
+        },
+        layout: {
+          visibility: layersRef.current.coastal ? 'visible' : 'none',
+        },
+      });
+
+      map.addLayer({
+        id: 'layer-coastal-line',
+        type: 'line',
+        source: 'nb-coastal',
+        filter: ['any', ['==', ['geometry-type'], 'LineString'], ['==', ['geometry-type'], 'Polygon']],
+        paint: {
+          'line-color': [
+            'match', ['get', 'feature_type'],
+            'port_pier', '#1d4ed8',
+            'dyke', '#78350f',
+            'mangrove', '#064e3b',
+            'beach', '#b45309',
+            '#0f766e',
+          ],
+          'line-width': ['match', ['get', 'feature_type'], 'port_pier', 2.4, 'dyke', 2.6, 1.4],
+        },
+        layout: {
+          visibility: layersRef.current.coastal ? 'visible' : 'none',
+        },
+      });
+
+      map.addLayer({
+        id: 'layer-coastal-point',
+        type: 'circle',
+        source: 'nb-coastal',
+        filter: ['==', ['geometry-type'], 'Point'],
+        paint: {
+          'circle-radius': ['interpolate', ['linear'], ['zoom'], 8, 4, 13, 6.5],
+          'circle-color': [
+            'match', ['get', 'feature_type'],
+            'port_pier', '#1d4ed8',
+            'ferry', '#0ea5e9',
+            'beach', '#f59e0b',
+            '#0f766e',
+          ],
+          'circle-stroke-color': '#ffffff',
+          'circle-stroke-width': 1.5,
+        },
+        layout: {
+          visibility: layersRef.current.coastal ? 'visible' : 'none',
+        },
+      });
+
       // Layer 6: Companies (GeoJSON + Clustering)
       map.addLayer({
         id: 'layer-companies-clusters',
@@ -1498,6 +1620,89 @@ export default function MapView({
           .addTo(map);
       });
 
+      // Popups for Nhóm A & B Marine/Coastal layers
+      map.on('click', 'layer-ocean-fill', (e: any) => {
+        const f = e.features?.[0];
+        if (!f) return;
+        const p = f.properties;
+        popupRef.current?.remove();
+        popupRef.current = new (wemapgl as any).Popup({ offset: 6 })
+          .setLngLat(e.lngLat)
+          .setHTML(`
+            <div>
+              <div class="pop-title" style="color:#0284c7">Ô Hải dương học (2025)</div>
+              <div class="pop-grid">
+                <span class="pop-key">Nhiệt độ mặt (SST)</span><span class="pop-val">${p.sst_c ?? '—'} °C</span>
+                <span class="pop-key">Độ mặn (Salinity)</span><span class="pop-val">${p.salinity_psu ?? '—'} PSU</span>
+                <span class="pop-key">Dòng chảy mặt</span><span class="pop-val">${p.current_speed_ms ?? '—'} m/s</span>
+                <span class="pop-key">Mực nước biển</span><span class="pop-val">${p.ssh_m ?? '—'} m</span>
+                <span class="pop-key">Chlorophyll-a</span><span class="pop-val" style="color:#059669;font-weight:700">${p.chlorophyll_mg_m3 ?? '—'} mg/m³</span>
+                <span class="pop-key">Phạm vi</span><span class="pop-val">${p.in_province_sea ? 'Trong biển Ninh Bình' : 'Vịnh Bắc Bộ lân cận'}</span>
+              </div>
+              <div class="pop-foot"><span class="pop-badge">Copernicus Marine</span></div>
+            </div>
+          `)
+          .addTo(map);
+      });
+
+      map.on('click', 'layer-maritime-traffic-fill', (e: any) => {
+        const f = e.features?.[0];
+        if (!f) return;
+        const p = f.properties;
+        popupRef.current?.remove();
+        popupRef.current = new (wemapgl as any).Popup({ offset: 6 })
+          .setLngLat(e.lngLat)
+          .setHTML(`
+            <div>
+              <div class="pop-title" style="color:#c2410c">Hoạt động Tàu cá AIS (2025)</div>
+              <div class="pop-grid">
+                <span class="pop-key">Giờ đánh bắt</span><span class="pop-val"><b>${Number(p.hours || 0).toLocaleString('vi-VN')} giờ</b></span>
+                <span class="pop-key">Lượt tàu AIS</span><span class="pop-val">${Number(p.vessel_hits || 0).toLocaleString('vi-VN')} lượt</span>
+                <span class="pop-key">Ngư cụ chính</span><span class="pop-val">${escapeHtml(p.top_geartype || '—')}</span>
+                <span class="pop-key">Quốc tịch chính</span><span class="pop-val">${escapeHtml(p.top_flag || '—')}</span>
+                <span class="pop-key">Phạm vi</span><span class="pop-val">${p.in_province_sea ? 'Trong biển Ninh Bình' : 'Ngoài khơi lân cận'}</span>
+              </div>
+              <div class="pop-foot"><span class="pop-badge">Global Fishing Watch v3</span></div>
+            </div>
+          `)
+          .addTo(map);
+      });
+
+      const handleCoastalClick = (e: any) => {
+        const f = e.features?.[0];
+        if (!f) return;
+        const p = f.properties;
+        const labels: Record<string, string> = {
+          ferry: 'Bến đò / Phà',
+          port_pier: 'Cảng cá / Cầu cảng',
+          beach: 'Bãi tắm',
+          mangrove: 'Rừng ngập mặn',
+          wetland: 'Đất ngập nước ven biển',
+          protected_area: 'Khu bảo tồn / Di sản',
+          aquaculture: 'Ao nuôi thủy sản',
+          salt_pond: 'Ruộng muối',
+          dyke: 'Tuyến đê biển',
+        };
+        popupRef.current?.remove();
+        popupRef.current = new (wemapgl as any).Popup({ offset: 6 })
+          .setLngLat(e.lngLat)
+          .setHTML(`
+            <div>
+              <div class="pop-title" style="color:#0f766e">${escapeHtml(p.name || labels[p.feature_type] || 'Hạ tầng biển')}</div>
+              <div class="pop-grid">
+                <span class="pop-key">Phân loại</span><span class="pop-val">${escapeHtml(labels[p.feature_type] || p.feature_type)}</span>
+                ${Number(p.area_ha) > 0 ? `<span class="pop-key">Diện tích</span><span class="pop-val">${Number(p.area_ha).toLocaleString('vi-VN')} ha</span>` : ''}
+                ${Number(p.length_km) > 0 ? `<span class="pop-key">Chiều dài</span><span class="pop-val">${Number(p.length_km).toLocaleString('vi-VN')} km</span>` : ''}
+              </div>
+              <div class="pop-foot"><span class="pop-badge">OSM Overpass</span></div>
+            </div>
+          `)
+          .addTo(map);
+      };
+      map.on('click', 'layer-coastal-fill', handleCoastalClick);
+      map.on('click', 'layer-coastal-line', handleCoastalClick);
+      map.on('click', 'layer-coastal-point', handleCoastalClick);
+
       map.on('click', 'layer-population-fill', handleWardClick);
       map.on('click', 'layer-population-3d', handleWardClick);
 
@@ -1505,6 +1710,11 @@ export default function MapView({
         'layer-companies-clusters',
         'layer-companies-point',
         'layer-cell-towers',
+        'layer-ocean-fill',
+        'layer-maritime-traffic-fill',
+        'layer-coastal-fill',
+        'layer-coastal-line',
+        'layer-coastal-point',
         'layer-pois-circle',
         'layer-rwi-points',
         'layer-landuse-fill',
@@ -1555,6 +1765,11 @@ export default function MapView({
     toggle('layer-connectivity-fill', layers.connectivity);
     toggle('layer-nightlights-fill', layers.nightlights);
     toggle('layer-cell-towers', layers.cellTowers);
+    toggle('layer-ocean-fill', layers.ocean);
+    toggle('layer-maritime-traffic-fill', layers.maritimeTraffic);
+    toggle('layer-coastal-fill', layers.coastal);
+    toggle('layer-coastal-line', layers.coastal);
+    toggle('layer-coastal-point', layers.coastal);
     toggle('layer-buildings-3d', show3DBuildings);
     if (map.getLayer('building-top')) {
       map.setLayoutProperty('building-top', 'visibility', show3DBuildings ? 'none' : 'visible');

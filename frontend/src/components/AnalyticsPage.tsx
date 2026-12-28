@@ -37,11 +37,12 @@ import {
   YAxis,
   ZAxis,
 } from 'recharts';
-import type { ChartsData } from '../types';
+import type { ChartsData, CoastalAnalytics } from '../types';
 
 interface AnalyticsPageProps {
   mode: 'analytics' | 'data';
   data: ChartsData;
+  coastalData?: CoastalAnalytics | null;
   onSelectWardOnMap: (osmId: number) => void;
 }
 
@@ -90,6 +91,7 @@ const TOOLTIP_STYLE = {
 export default function AnalyticsPage({
   mode,
   data,
+  coastalData,
   onSelectWardOnMap,
 }: AnalyticsPageProps) {
   const [unitFilter, setUnitFilter] = useState<'all' | 'Phường' | 'Xã'>('all');
@@ -1512,6 +1514,186 @@ export default function AnalyticsPage({
                     ))}
                   </div>
                 </section>
+              </div>
+            )}
+
+            {/* Bento Row 10: Kinh tế Biển & Vùng Ven Biển (Nhóm A & B: OSM Coastal + Open-Meteo Marine + GFW AIS + Copernicus Ocean) */}
+            {coastalData && (
+              <div style={{ marginTop: 18 }}>
+                <div className="bcard-head" style={{ marginBottom: 12 }}>
+                  <div>
+                    <h2 className="bcard-title" style={{ fontSize: 18 }}>Kinh tế Biển &amp; Vùng Ven Biển Ninh Bình (Nhóm A &amp; B)</h2>
+                    <p className="bcard-desc">
+                      OSM Overpass (98 hạ tầng biển) • Open-Meteo Marine 2025 (3 trạm sóng) • Global Fishing Watch v3 AIS (22.291 ô) • Copernicus Marine (146 ô đại dương).
+                    </p>
+                  </div>
+                  <span className="bkpi-tag blue">8 bảng dữ liệu biển live</span>
+                </div>
+
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 12, marginBottom: 14 }}>
+                  <div className="bento-card" style={{ padding: '14px 16px' }}>
+                    <div style={{ fontSize: 11.5, color: '#64748b', fontWeight: 600 }}>Tách Đất liền / Vùng biển</div>
+                    <div style={{ fontSize: 22, fontWeight: 800, color: '#0369a1', marginTop: 3 }}>{fmt(coastalData.area_split.sea_estimated_km2)} km²</div>
+                    <div style={{ fontSize: 11, color: '#475569' }}>Đất liền {fmt(coastalData.area_split.land_wards_km2)} km² • Tổng {fmt(coastalData.area_split.province_total_km2)} km²</div>
+                  </div>
+                  <div className="bento-card" style={{ padding: '14px 16px' }}>
+                    <div style={{ fontSize: 11.5, color: '#64748b', fontWeight: 600 }}>Đánh bắt AIS trong biển Ninh Bình</div>
+                    <div style={{ fontSize: 22, fontWeight: 800, color: '#c2410c', marginTop: 3 }}>{fmt(Math.round(coastalData.gfw_summary.hours_in_nb_sea))} giờ</div>
+                    <div style={{ fontSize: 11, color: '#475569' }}>{fmt(coastalData.gfw_summary.cells_in_nb_sea)} ô trong biển • {fmt(Math.round(coastalData.gfw_summary.hours_total))}h cả vùng</div>
+                  </div>
+                  <div className="bento-card" style={{ padding: '14px 16px' }}>
+                    <div style={{ fontSize: 11.5, color: '#64748b', fontWeight: 600 }}>Hải dương học (Copernicus 2025)</div>
+                    <div style={{ fontSize: 22, fontWeight: 800, color: '#0f766e', marginTop: 3 }}>{coastalData.ocean_summary.avg_sst_c}°C • {coastalData.ocean_summary.avg_salinity_psu} PSU</div>
+                    <div style={{ fontSize: 11, color: '#475569' }}>Chl-a TB {coastalData.ocean_summary.avg_chl} • Đỉnh {coastalData.ocean_summary.max_chl} mg/m³</div>
+                  </div>
+                  <div className="bento-card" style={{ padding: '14px 16px' }}>
+                    <div style={{ fontSize: 11.5, color: '#64748b', fontWeight: 600 }}>Xã ven biển (≤ 3 km từ biển)</div>
+                    <div style={{ fontSize: 22, fontWeight: 800, color: '#14532d', marginTop: 3 }}>{coastalData.coastal_wards.length} xã</div>
+                    <div style={{ fontSize: 11, color: '#475569' }}>{coastalData.marine_companies.length} DN biển sạch • {coastalData.features_summary.reduce((s, f) => s + f.count, 0)} đối tượng OSM</div>
+                  </div>
+                </div>
+
+                <div className="bento-12">
+                  <section className="bento-card span-6">
+                    <div className="bcard-head">
+                      <div>
+                        <h3 className="bcard-title">Mùa vụ Tàu cá &amp; Hiện diện Mọi tàu AIS (GFW 2025)</h3>
+                        <p className="bcard-desc">Đỉnh tàu hoạt động tháng 4–5 trùng khớp mùa sóng êm ngoài khơi Vịnh Bắc Bộ.</p>
+                      </div>
+                    </div>
+                    <div style={{ height: 240 }}>
+                      <ResponsiveContainer width="100%" height="100%">
+                        <ComposedChart
+                          data={Array.from({ length: 12 }, (_, idx) => {
+                            const m = idx + 1;
+                            const fish = coastalData.gfw_summary.monthly_fishing.find((r) => r.month === m)?.hours || 0;
+                            const pres = coastalData.gfw_summary.monthly_presence.find((r) => r.month === m)?.hours || 0;
+                            return { month: `T${m}`, fishing_hours: Math.round(fish), presence_hours: Math.round(pres) };
+                          })}
+                          margin={{ top: 8, right: 12, left: 0, bottom: 0 }}
+                        >
+                          <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
+                          <XAxis dataKey="month" fontSize={11} />
+                          <YAxis yAxisId="left" fontSize={11} tickFormatter={(v) => `${Math.round(v / 1000)}k`} />
+                          <YAxis yAxisId="right" orientation="right" fontSize={11} tickFormatter={(v) => `${Math.round(v / 1000)}k`} />
+                          <Tooltip contentStyle={TOOLTIP_STYLE} />
+                          <Bar yAxisId="left" dataKey="fishing_hours" name="Giờ đánh bắt (cá)" fill="#ea580c" radius={[4, 4, 0, 0]} />
+                          <Line yAxisId="right" type="monotone" dataKey="presence_hours" name="Hiện diện mọi tàu AIS" stroke="#0369a1" strokeWidth={2.4} dot={{ r: 3 }} />
+                        </ComposedChart>
+                      </ResponsiveContainer>
+                    </div>
+                  </section>
+
+                  <section className="bento-card span-6">
+                    <div className="bcard-head">
+                      <div>
+                        <h3 className="bcard-title">Sóng biển (Open-Meteo) &amp; SST / Độ mặn (Copernicus)</h3>
+                        <p className="bcard-desc">Trạm Thịnh Long (đỉnh sóng T8–T9) kết hợp chuỗi độ mặn giảm mùa lũ sông Hồng/Đáy.</p>
+                      </div>
+                    </div>
+                    <div style={{ height: 240 }}>
+                      <ResponsiveContainer width="100%" height="100%">
+                        <ComposedChart
+                          data={coastalData.ocean_summary.monthly.map((o) => {
+                            const w = coastalData.marine_monthly.find((r) => r.hub_name.includes('Thịnh Long') && r.month === o.month);
+                            return {
+                              month: `T${o.month}`,
+                              wave_max: w?.wave_height_max_m ?? 0,
+                              sst: o.sst_c ?? 0,
+                              chl: o.chlorophyll_mg_m3 ?? 0,
+                            };
+                          })}
+                          margin={{ top: 8, right: 12, left: 0, bottom: 0 }}
+                        >
+                          <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
+                          <XAxis dataKey="month" fontSize={11} />
+                          <YAxis yAxisId="wave" fontSize={11} unit="m" />
+                          <YAxis yAxisId="sst" orientation="right" domain={[16, 34]} fontSize={11} unit="°C" />
+                          <Tooltip contentStyle={TOOLTIP_STYLE} />
+                          <Bar yAxisId="wave" dataKey="wave_max" name="Sóng đỉnh (m)" fill="#0284c7" radius={[4, 4, 0, 0]} />
+                          <Line yAxisId="sst" type="monotone" dataKey="sst" name="SST Copernicus (°C)" stroke="#dc2626" strokeWidth={2.2} dot={{ r: 3 }} />
+                        </ComposedChart>
+                      </ResponsiveContainer>
+                    </div>
+                  </section>
+
+                  <section className="bento-card span-5">
+                    <div className="bcard-head">
+                      <div>
+                        <h3 className="bcard-title">Ngư cụ, Quốc tịch &amp; Doanh nghiệp Biển</h3>
+                        <p className="bcard-desc">Dữ liệu GFW v3 &amp; DN biển đã lọc sạch (loại nhiễu quảng cáo/biển số).</p>
+                      </div>
+                    </div>
+                    <div className="clean-bars-1col tabular" style={{ marginBottom: 12 }}>
+                      {coastalData.gfw_summary.by_geartype.slice(0, 4).map((g) => {
+                        const pct = ((g.hours / Math.max(1, coastalData.gfw_summary.hours_total)) * 100).toFixed(1);
+                        return (
+                          <div key={g.geartype} className="hbar-static">
+                            <div className="hbar-meta">
+                              <span>{g.geartype}</span>
+                              <b>{fmt(Math.round(g.hours))}h <em>{pct}%</em></b>
+                            </div>
+                            <div className="hbar-track">
+                              <div className="hbar-fill" style={{ width: `${pct}%`, background: '#ea580c' }} />
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 10 }}>
+                      {coastalData.gfw_summary.by_flag.slice(0, 5).map((f) => (
+                        <span key={f.flag} className="bkpi-tag">
+                          {f.flag}: {fmt(Math.round(f.hours))}h
+                        </span>
+                      ))}
+                    </div>
+                    <div style={{ borderTop: '1px solid #e2e8f0', paddingTop: 8, fontSize: 11.5, color: '#334155', lineHeight: 1.55 }}>
+                      <b>7 DN biển tiêu biểu:</b>{' '}
+                      {coastalData.marine_companies.map((c) => c.name).join(' • ')}
+                    </div>
+                  </section>
+
+                  <section className="bento-card span-7">
+                    <div className="bcard-head">
+                      <div>
+                        <h3 className="bcard-title">17 Xã Ven Biển (≤ 3 km) — Chỉ số Không gian &amp; Hạ tầng</h3>
+                        <p className="bcard-desc">Nhấn một dòng để bay thẳng tới vị trí trên bản đồ WeMap.</p>
+                      </div>
+                    </div>
+                    <div style={{ maxHeight: 280, overflowY: 'auto' }}>
+                      <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12 }}>
+                        <thead>
+                          <tr style={{ background: '#f8fafc', textAlign: 'left', color: '#475569', position: 'sticky', top: 0 }}>
+                            <th style={{ padding: '6px 8px' }}>Xã</th>
+                            <th style={{ padding: '6px 8px', textAlign: 'right' }}>Dân số</th>
+                            <th style={{ padding: '6px 8px', textAlign: 'right' }}>Nước %</th>
+                            <th style={{ padding: '6px 8px', textAlign: 'right' }}>Ngập mặn %</th>
+                            <th style={{ padding: '6px 8px', textAlign: 'right' }}>Cảng/Phà</th>
+                            <th style={{ padding: '6px 8px', textAlign: 'right' }}>KCN (ha)</th>
+                            <th style={{ padding: '6px 8px', textAlign: 'right' }}>Digital</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {coastalData.coastal_wards.map((w) => (
+                            <tr
+                              key={w.osm_id}
+                              onClick={() => onSelectWardOnMap(Number(w.osm_id))}
+                              style={{ borderTop: '1px solid #f1f5f9', cursor: 'pointer' }}
+                            >
+                              <td style={{ padding: '6px 8px', fontWeight: 600 }}>{w.name}</td>
+                              <td style={{ padding: '6px 8px', textAlign: 'right' }}>{fmt(w.population)}</td>
+                              <td style={{ padding: '6px 8px', textAlign: 'right' }}>{w.lc_water_pct ?? 0}%</td>
+                              <td style={{ padding: '6px 8px', textAlign: 'right' }}>{w.lc_wetland_pct ?? 0}%</td>
+                              <td style={{ padding: '6px 8px', textAlign: 'right' }}>{w.port_pier_count + w.ferry_count}</td>
+                              <td style={{ padding: '6px 8px', textAlign: 'right' }}>{Number(w.industrial_area_ha || 0).toFixed(1)}</td>
+                              <td style={{ padding: '6px 8px', textAlign: 'right', fontWeight: 700, color: '#0369a1' }}>{w.digital_score != null ? Number(w.digital_score).toFixed(1) : '—'}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </section>
+                </div>
               </div>
             )}
           </>

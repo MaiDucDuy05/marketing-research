@@ -35,6 +35,7 @@ const TOOL_LABELS: Record<string, string> = {
   analyze_catchment: 'Phân tích bán kính',
   control_map: 'Thao tác bản đồ',
   render_chart: 'Vẽ biểu đồ',
+  get_internal_records: 'Dữ liệu nội bộ',
 };
 
 function renderInline(text: string) {

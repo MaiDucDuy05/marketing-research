@@ -5,7 +5,9 @@ import {
   Box,
   Building2,
   ChevronDown,
+  ClipboardCheck,
   Database,
+  FileSpreadsheet,
   Globe,
   Layers,
   Map as MapIcon,
@@ -22,12 +24,15 @@ import {
 } from 'lucide-react';
 import MapView from './components/MapView';
 import AnalyticsPage from './components/AnalyticsPage';
+import InternalDataPage from './components/InternalDataPage';
+import ResearchPage from './components/ResearchPage';
 import ChatDrawer from './components/ChatDrawer';
 import type {
   BasemapStyle,
   ChartsData,
   ChatMapAction,
   ChatOverlay,
+  CoastalAnalytics,
   LayerVisibility,
   Map3DSettings,
   PopulationMetric,
@@ -36,15 +41,19 @@ import type {
   WardProps,
 } from './types';
 
-const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:4000';
+const RAW_API_URL = import.meta.env.VITE_API_URL;
+const API_URL =
+  RAW_API_URL === 'same-origin' || RAW_API_URL === ''
+    ? window.location.origin
+    : RAW_API_URL || 'http://localhost:4000';
 const WEMAP_TOKEN = import.meta.env.VITE_WEMAP_TOKEN || '';
 
 type WardSortKey = 'population' | 'rwi' | 'poi' | 'company';
-type AppPage = 'map' | 'analytics' | 'data';
+type AppPage = 'map' | 'analytics' | 'data' | 'internal' | 'research';
 
 function getInitialPage(): AppPage {
   const h = window.location.hash.replace('#', '');
-  if (h === 'analytics' || h === 'data') return h;
+  if (h === 'analytics' || h === 'data' || h === 'internal' || h === 'research') return h;
   return 'map';
 }
 
@@ -87,6 +96,9 @@ export default function App() {
     connectivity: false,
     nightlights: false,
     cellTowers: false,
+    coastal: false,
+    maritimeTraffic: false,
+    ocean: false,
   });
 
   const [expanded, setExpanded] = useState<{ pois: boolean; population: boolean; companies: boolean }>({
@@ -114,6 +126,7 @@ export default function App() {
 
   const [summary, setSummary] = useState<SummaryData | null>(null);
   const [chartsData, setChartsData] = useState<ChartsData | null>(null);
+  const [coastalData, setCoastalData] = useState<CoastalAnalytics | null>(null);
   const [wardsList, setWardsList] = useState<WardProps[]>([]);
   const [wardCentroids, setWardCentroids] = useState<Map<number, [number, number]>>(new Map());
   const [selectedWardId, setSelectedWardId] = useState<number | null>(null);
@@ -161,6 +174,11 @@ export default function App() {
     fetch(`${API_URL}/api/analytics/charts`)
       .then((r) => r.json())
       .then(setChartsData)
+      .catch(() => {});
+
+    fetch(`${API_URL}/api/analytics/coastal`)
+      .then((r) => r.json())
+      .then(setCoastalData)
       .catch(() => {});
 
     fetch(`${API_URL}/api/layers/wards`)
@@ -378,6 +396,18 @@ export default function App() {
             onClick={() => navigatePage('data')}
           >
             <Database size={14} /> Dữ liệu &amp; Kiến trúc
+          </button>
+          <button
+            className={`nav-link ${page === 'internal' ? 'active' : ''}`}
+            onClick={() => navigatePage('internal')}
+          >
+            <FileSpreadsheet size={14} /> Dữ liệu nội bộ
+          </button>
+          <button
+            className={`nav-link ${page === 'research' ? 'active' : ''}`}
+            onClick={() => navigatePage('research')}
+          >
+            <ClipboardCheck size={14} /> Nghiên cứu 4 bước
           </button>
         </nav>
 
@@ -838,6 +868,72 @@ export default function App() {
                   </div>
                   <div className="layer-actions">
                     {renderSwitch(layers.cellTowers, () => toggleLayer('cellTowers'), 'Bật trạm BTS viễn thông')}
+                  </div>
+                </div>
+              </div>
+
+              <div className={`layer-card ${layers.coastal ? 'on' : ''}`}>
+                <div className="layer-head">
+                  <div className="layer-icon" style={{ background: '#ccfbf1', color: '#0f766e' }}>
+                    <Globe size={15} />
+                  </div>
+                  <div className="layer-meta" onClick={() => toggleLayer('coastal')}>
+                    <div className="layer-name-row">
+                      <span className="layer-name">Hạ tầng biển &amp; ven biển</span>
+                      <span className="count-pill">
+                        {summary?.totals.coastal_features ?? 98}
+                      </span>
+                    </div>
+                    <div className="layer-desc">
+                      Cảng/bến phà, bãi tắm, ngập mặn, VQG (OSM)
+                    </div>
+                  </div>
+                  <div className="layer-actions">
+                    {renderSwitch(layers.coastal, () => toggleLayer('coastal'), 'Bật hạ tầng ven biển')}
+                  </div>
+                </div>
+              </div>
+
+              <div className={`layer-card ${layers.maritimeTraffic ? 'on' : ''}`}>
+                <div className="layer-head">
+                  <div className="layer-icon" style={{ background: '#ffedd5', color: '#c2410c' }}>
+                    <TrendingUp size={15} />
+                  </div>
+                  <div className="layer-meta" onClick={() => toggleLayer('maritimeTraffic')}>
+                    <div className="layer-name-row">
+                      <span className="layer-name">Tàu cá AIS (GFW 2025)</span>
+                      <span className="count-pill">
+                        {summary?.totals.maritime_traffic_grid ? compactNum(summary.totals.maritime_traffic_grid) : '22,3k'}
+                      </span>
+                    </div>
+                    <div className="layer-desc">
+                      Heatmap giờ đánh bắt AIS vịnh Bắc Bộ (~1,1 km)
+                    </div>
+                  </div>
+                  <div className="layer-actions">
+                    {renderSwitch(layers.maritimeTraffic, () => toggleLayer('maritimeTraffic'), 'Bật heatmap tàu cá AIS')}
+                  </div>
+                </div>
+              </div>
+
+              <div className={`layer-card ${layers.ocean ? 'on' : ''}`}>
+                <div className="layer-head">
+                  <div className="layer-icon" style={{ background: '#e0f2fe', color: '#0369a1' }}>
+                    <Layers size={15} />
+                  </div>
+                  <div className="layer-meta" onClick={() => toggleLayer('ocean')}>
+                    <div className="layer-name-row">
+                      <span className="layer-name">Hải dương học (Copernicus)</span>
+                      <span className="count-pill">
+                        {summary?.totals.ocean_grid ?? 146}
+                      </span>
+                    </div>
+                    <div className="layer-desc">
+                      SST, độ mặn PSU, dòng chảy &amp; Chlorophyll-a
+                    </div>
+                  </div>
+                  <div className="layer-actions">
+                    {renderSwitch(layers.ocean, () => toggleLayer('ocean'), 'Bật lớp hải dương học')}
                   </div>
                 </div>
               </div>
@@ -1305,6 +1401,7 @@ export default function App() {
           <AnalyticsPage
             mode={page}
             data={chartsData}
+            coastalData={coastalData}
             onSelectWardOnMap={jumpToWardFromReport}
           />
         ) : (
@@ -1316,6 +1413,23 @@ export default function App() {
             </div>
           </div>
         ))}
+
+      {page === 'internal' && (
+        <InternalDataPage apiUrl={API_URL} onSelectWardOnMap={jumpToWardFromReport} />
+      )}
+
+      {page === 'research' && (
+        <ResearchPage
+          apiUrl={API_URL}
+          poiCategories={(chartsData?.poi_categories || []).map((c) => c.category)}
+          onSelectWardOnMap={jumpToWardFromReport}
+          onApplyToMap={({ poiCategory: cat }) => {
+            setPoiCategory(cat || 'all');
+            setLayers((prev) => ({ ...prev, pois: true }));
+            navigatePage('map');
+          }}
+        />
+      )}
 
       <ChatDrawer
         open={chatOpen}
