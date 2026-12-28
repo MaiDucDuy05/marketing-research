@@ -1,4 +1,5 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { getInternalAuthHeaders } from '../internalAuth';
 import {
   AlertTriangle,
   ArrowRight,
@@ -316,7 +317,10 @@ export default function ResearchPage({
   }, [apiUrl, activeId]);
 
   const loadQuality = useCallback(async () => {
-    const r = await fetch(`${apiUrl}/api/research/data-quality`);
+    const r = await fetch(`${apiUrl}/api/research/data-quality`, {
+      credentials: 'include',
+      headers: getInternalAuthHeaders(),
+    });
     setQuality(await r.json());
   }, [apiUrl]);
 
@@ -469,7 +473,11 @@ export default function ResearchPage({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(draft),
       });
-      const r = await fetch(`${apiUrl}/api/research/projects/${draft.id}/generate-report`, { method: 'POST' });
+      const r = await fetch(`${apiUrl}/api/research/projects/${draft.id}/generate-report`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: getInternalAuthHeaders(),
+      });
       const d = await r.json();
       if (!r.ok) throw new Error(d.error || 'Sinh báo cáo thất bại');
       setProjects((prev) => prev.map((p) => (p.id === d.project.id ? { ...p, ...d.project } : p)));

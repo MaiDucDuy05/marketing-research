@@ -239,6 +239,131 @@ async function runLocalCopilot(messages, mapState, pool, isInternalAuthed = fals
     return pack('Đã xóa toàn bộ vòng tròn và đường đo khoảng cách trên bản đồ.');
   }
 
+  // 1b. Internal records (Kotler MIS — strictly gated behind login)
+  if (/nội bộ|doanh thu|lợi nhuận|giá vốn|roas|tồn kho|đứt hàng|crm|khách hàng thân thiết|chi phí marketing|cửa hàng nội bộ|cửa hàng của mình/i.test(low)) {
+    let scope = 'overview';
+    if (/theo tháng|mỗi tháng|xu hướng.*tháng|hàng tháng/i.test(low)) scope = 'monthly';
+    else if (/crm|khách hàng|phân khúc|ltv|thân thiết/i.test(low)) scope = 'crm';
+    else if (/tồn kho|đứt hàng|hết hàng/i.test(low)) scope = 'inventory';
+    else if (/chưa có cửa hàng|bỏ ngỏ|chưa khai thác|rwi cao/i.test(low)) scope = 'untapped_high_rwi';
+    else if (/theo phường|theo xã|phường nào|xã nào|địa bàn|so với thị trường/i.test(low)) scope = 'by_ward';
+
+    const data = await call('get_internal_records', { scope, limit: 10 });
+    if (data.locked) {
+      return pack(
+        `### Dữ liệu nội bộ đang được khóa\n${data.message}\n\nVui lòng mở đường dẫn \`/internal\` và đăng nhập tài khoản quản trị để tra cứu doanh thu, lợi nhuận, tồn kho và CRM.`
+      );
+    }
+    if (!data.has_data) {
+      return pack(data.message || 'Chưa có dữ liệu nội bộ nào được nạp.');
+    }
+    const demoNote = data.is_demo_included
+      ? '\n\n*Lưu ý minh bạch: Đang bao gồm dữ liệu mô phỏng có cờ `is_demo = true`.*'
+      : '';
+
+    if (scope === 'monthly' && Array.isArray(data.monthly)) {
+      await call('render_chart', {
+        chart_type: 'composed',
+        title: 'Xu hướng doanh thu & lợi nhuận ròng nội bộ theo tháng',
+        subtitle: data.is_demo_included ? 'Bao gồm dữ liệu mẫu DEMO' : 'Dữ liệu nội bộ đã import',
+        x_key: 'month',
+        unit: 'đ',
+        series: [
+          { key: 'revenue', label: 'Doanh thu', color: '#2563eb', kind: 'bar' },
+          { key: 'net_profit', label: 'Lợi nhuận ròng', color: '#059669', kind: 'line' },
+        ],
+        data: data.monthly,
+      });
+      const totalRev = data.monthly.reduce((s, r) => s + Number(r.revenue || 0), 0);
+      const totalNet = data.monthly.reduce((s, r) => s + Number(r.net_profit || 0), 0);
+      return pack(
+        `### Xu hướng doanh thu nội bộ (${data.monthly.length} tháng)\n- **Tổng doanh thu:** **${fmt(totalRev)} đ**\n- **Tổng lợi nhuận ròng:** **${fmt(totalNet)} đ**${demoNote}`
+      );
+    }
+
+    if (scope === 'crm' && Array.isArray(data.segments)) {
+      await call('render_chart', {
+        chart_type: 'bar',
+        title: 'Phân khúc khách hàng CRM nội bộ',
+        x_key: 'segment',
+        unit: 'đ',
+        series: [{ key: 'spend', label: 'Tổng chi tiêu', color: '#7c3aed' }],
+        data: data.segments,
+      });
+      return pack(
+        `### Phân khúc khách hàng CRM (${data.customers} khách)\n` +
+          data.segments
+            .map((s) => `- **${s.segment}:** ${s.customers} khách • Chi tiêu **${fmt(s.spend)} đ** • LTV TB **${fmt(s.avg_ltv)} đ**`)
+            .join('\n') +
+          demoNote
+      );
+    }
+
+    if (scope === 'inventory' && Array.isArray(data.stockout_alerts)) {
+      return pack(
+        `### Cảnh báo tồn kho / đứt hàng (${data.stockout_alerts.length} dòng cao nhất)\n` +
+          data.stockout_alerts
+            .map((r) => `- **${r.store_name}** (${r.ward_name || '—'}) • ${r.month} • ${r.product_category}: đứt hàng **${r.stockout_days} ngày** (tồn ${r.stock_qty})`)
+            .join('\n') +
+          demoNote
+      );
+    }
+
+    if (scope === 'untapped_high_rwi' && Array.isArray(data.untapped_high_rwi_wards)) {
+      return pack(
+        `### Xã/phường giàu có (RWI cao) chưa có cửa hàng nội bộ\n` +
+          data.untapped_high_rwi_wards
+            .map((w, i) => `${i + 1}. **${w.name}** — RWI **${Number(w.rwi_mean).toFixed(3)}** • **${fmt(w.population)}** dân • Digital **${w.digital_score ?? '—'}đ**`)
+            .join('\n') +
+          demoNote
+      );
+    }
+
+    if (scope === 'by_ward' && Array.isArray(data.wards)) {
+      await call('render_chart', {
+        chart_type: 'horizontal_bar',
+        title: 'Doanh thu nội bộ theo xã/phường',
+        x_key: 'name',
+        unit: 'đ',
+        series: [{ key: 'revenue', label: 'Doanh thu', color: '#059669' }],
+        data: data.wards,
+      });
+      return pack(
+        `### Doanh thu nội bộ theo địa bàn\n` +
+          data.wards
+            .map((w) => `- **${w.name}:** **${fmt(w.revenue)} đ** (${w.store_count} CH, biên gộp **${w.gross_margin_pct}%**, ROAS **${w.roas}×**)`)
+            .join('\n') +
+          demoNote
+      );
+    }
+
+    const s = data.summary || {};
+    await call('render_chart', {
+      chart_type: 'bar',
+      title: 'Tổng quan hiệu quả tài chính nội bộ',
+      subtitle: `${data.stores} cửa hàng • ${data.sales_rows} dòng bán hàng • ${data.customers} khách CRM`,
+      x_key: 'metric',
+      unit: 'đ',
+      series: [{ key: 'value', label: 'Giá trị (VND)', color: '#059669' }],
+      data: [
+        { metric: 'Doanh thu', value: Number(s.total_revenue || 0) },
+        { metric: 'Lợi nhuận gộp', value: Number(s.gross_profit || 0) },
+        { metric: 'Chi phí MKT', value: Number(s.marketing_cost || 0) },
+        { metric: 'Lợi nhuận ròng', value: Number(s.net_profit || 0) },
+      ],
+    });
+    return pack(
+      [
+        `### Tổng quan Dữ liệu Nội bộ`,
+        `- **Quy mô:** **${data.stores} cửa hàng** • **${fmt(s.total_orders)} đơn** • **${data.customers} khách CRM**.`,
+        `- **Doanh thu:** **${fmt(s.total_revenue)} đ**`,
+        `- **Lợi nhuận gộp:** **${fmt(s.gross_profit)} đ**`,
+        `- **Chi phí marketing:** **${fmt(s.marketing_cost)} đ** (ROAS **${s.roas}×**)`,
+        `- **Lợi nhuận ròng:** **${fmt(s.net_profit)} đ**`,
+      ].join('\n') + demoNote
+    );
+  }
+
   // 2. Pure map toggle commands (nightlights, 3D, dark basemap, etc.)
   const wantsNightlights = /ánh sáng đêm|kinh tế đêm|nasa|viirs|black marble/i.test(low);
   const wants3D = /\b3d\b|tòa nhà 3d|nghiêng/i.test(low);

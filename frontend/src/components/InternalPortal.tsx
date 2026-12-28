@@ -9,6 +9,7 @@ import {
   User,
 } from 'lucide-react';
 import InternalDataPage from './InternalDataPage';
+import { clearInternalToken, getInternalAuthHeaders, setInternalToken } from '../internalAuth';
 
 interface AuthUser {
   username: string;
@@ -38,11 +39,20 @@ export default function InternalPortal({
   const checkSession = useCallback(async () => {
     setChecking(true);
     try {
-      const res = await fetch(`${apiUrl}/api/auth/me`, { credentials: 'include' });
+      const res = await fetch(`${apiUrl}/api/auth/me`, {
+        credentials: 'include',
+        headers: getInternalAuthHeaders(),
+      });
       if (res.ok) {
         const data = await res.json();
-        setUser(data.authenticated ? data.user : null);
+        if (data.authenticated) {
+          setUser(data.user);
+        } else {
+          clearInternalToken();
+          setUser(null);
+        }
       } else {
+        clearInternalToken();
         setUser(null);
       }
     } catch {
@@ -72,6 +82,7 @@ export default function InternalPortal({
         setError(data.error || 'Đăng nhập thất bại.');
         return;
       }
+      if (data.token) setInternalToken(data.token);
       setUser(data.user);
       setPassword('');
     } catch {
@@ -86,8 +97,10 @@ export default function InternalPortal({
       await fetch(`${apiUrl}/api/auth/logout`, {
         method: 'POST',
         credentials: 'include',
+        headers: getInternalAuthHeaders(),
       });
     } finally {
+      clearInternalToken();
       setUser(null);
       setPassword('');
       setError(null);
@@ -175,7 +188,7 @@ export default function InternalPortal({
 
             <div className="ip-login-foot">
               <ShieldCheck size={13} />
-              <span>Phiên bảo vệ bằng cookie HttpOnly, hết hạn sau 12 giờ.</span>
+              <span>Phiên bảo vệ bằng cookie HttpOnly + Bearer theo tab (hết hạn sau 12 giờ).</span>
             </div>
           </form>
         </div>
@@ -211,7 +224,10 @@ export default function InternalPortal({
         <InternalDataPage
           apiUrl={apiUrl}
           onSelectWardOnMap={onSelectWardOnMap}
-          onUnauthorized={() => setUser(null)}
+          onUnauthorized={() => {
+            clearInternalToken();
+            setUser(null);
+          }}
         />
       </div>
     </div>

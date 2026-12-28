@@ -29,6 +29,7 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
+import { getInternalAuthHeaders } from '../internalAuth';
 
 interface InternalBatch {
   id: number;
@@ -239,8 +240,14 @@ export default function InternalDataPage({ apiUrl, onSelectWardOnMap, onUnauthor
     setLoading(true);
     try {
       const [sRes, scRes] = await Promise.all([
-        fetch(`${apiUrl}/api/internal/summary`, { credentials: 'include' }),
-        fetch(`${apiUrl}/api/internal/schemas`, { credentials: 'include' }),
+        fetch(`${apiUrl}/api/internal/summary`, {
+          credentials: 'include',
+          headers: getInternalAuthHeaders(),
+        }),
+        fetch(`${apiUrl}/api/internal/schemas`, {
+          credentials: 'include',
+          headers: getInternalAuthHeaders(),
+        }),
       ]);
       if (sRes.status === 401 || scRes.status === 401) {
         onUnauthorized?.();
@@ -254,7 +261,10 @@ export default function InternalDataPage({ apiUrl, onSelectWardOnMap, onUnauthor
   }, [apiUrl, onUnauthorized]);
 
   const downloadTemplate = async (type: DatasetType) => {
-    const res = await fetch(`${apiUrl}/api/internal/templates/${type}`, { credentials: 'include' });
+    const res = await fetch(`${apiUrl}/api/internal/templates/${type}`, {
+      credentials: 'include',
+      headers: getInternalAuthHeaders(),
+    });
     if (res.status === 401) {
       onUnauthorized?.();
       return;
@@ -315,7 +325,7 @@ export default function InternalDataPage({ apiUrl, onSelectWardOnMap, onUnauthor
     try {
       const res = await fetch(`${apiUrl}/api/internal/import`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: getInternalAuthHeaders({ 'Content-Type': 'application/json' }),
         credentials: 'include',
         body: JSON.stringify({
           dataset_type: datasetType,
@@ -347,7 +357,11 @@ export default function InternalDataPage({ apiUrl, onSelectWardOnMap, onUnauthor
   const handleSeedDemo = async () => {
     setSeeding(true);
     try {
-      const res = await fetch(`${apiUrl}/api/internal/seed-demo`, { method: 'POST', credentials: 'include' });
+      const res = await fetch(`${apiUrl}/api/internal/seed-demo`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: getInternalAuthHeaders(),
+      });
       if (res.status === 401) {
         onUnauthorized?.();
         return;
@@ -362,7 +376,11 @@ export default function InternalDataPage({ apiUrl, onSelectWardOnMap, onUnauthor
   };
 
   const handleDeleteBatch = async (id: number) => {
-    const res = await fetch(`${apiUrl}/api/internal/batches/${id}`, { method: 'DELETE', credentials: 'include' });
+    const res = await fetch(`${apiUrl}/api/internal/batches/${id}`, {
+      method: 'DELETE',
+      credentials: 'include',
+      headers: getInternalAuthHeaders(),
+    });
     if (res.status === 401) {
       onUnauthorized?.();
       return;

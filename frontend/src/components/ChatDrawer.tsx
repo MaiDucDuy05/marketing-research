@@ -11,6 +11,7 @@ import {
   X,
 } from 'lucide-react';
 import ChatChart from './ChatChart';
+import { getInternalAuthHeaders } from '../internalAuth';
 import type { ChatMapAction, ChatMessage, ChatOverlay, ChatStatus } from '../types';
 
 const STORAGE_KEY = 'ninhbinh_mr_chat_v1';
@@ -170,7 +171,7 @@ export default function ChatDrawer({
     try {
       const res = await fetch(`${apiUrl}/api/chat`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: getInternalAuthHeaders({ 'Content-Type': 'application/json' }),
         credentials: 'include',
         body: JSON.stringify({
           messages: nextHistory.slice(-12).map((m) => ({ role: m.role, content: m.content })),

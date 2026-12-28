@@ -184,7 +184,13 @@ export async function initAuth(pool) {
 
 export function getInternalUserFromReq(req) {
   const cookies = parseCookies(req.headers?.cookie);
-  return verifyToken(cookies[COOKIE_NAME]);
+  const fromCookie = verifyToken(cookies[COOKIE_NAME]);
+  if (fromCookie) return fromCookie;
+  const auth = String(req.headers?.authorization || '');
+  if (/^Bearer\s+/i.test(auth)) {
+    return verifyToken(auth.replace(/^Bearer\s+/i, '').trim());
+  }
+  return null;
 }
 
 export function requireInternalAuth(req, res, next) {
@@ -241,6 +247,7 @@ export function registerAuthRoutes(app, pool) {
       setSessionCookie(req, res, token);
       return res.json({
         authenticated: true,
+        token,
         user: { username: u.username, display_name: u.display_name, role: u.role },
       });
     } catch (err) {
