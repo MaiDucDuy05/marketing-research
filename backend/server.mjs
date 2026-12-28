@@ -7,6 +7,7 @@ import { getLlmStatus, handleChat } from './chat/llm.mjs';
 import { initAuth, registerAuthRoutes, requireInternalAuth, getInternalUserFromReq } from './auth.mjs';
 import { registerInternalRoutes } from './internalRecords.mjs';
 import { registerResearchRoutes } from './researchWorkflow.mjs';
+import { registerMarketingToolsRoutes } from './marketingTools.mjs';
 
 dotenv.config({ path: path.resolve('..', '.env') });
 
@@ -32,6 +33,7 @@ app.use(express.json({ limit: '15mb' }));
 registerAuthRoutes(app, pool);
 registerInternalRoutes(app, pool, requireInternalAuth);
 registerResearchRoutes(app, pool, getInternalUserFromReq);
+registerMarketingToolsRoutes(app, pool);
 
 app.get('/api/health', async (_req, res) => {
   try {
