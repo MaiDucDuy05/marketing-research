@@ -22,6 +22,7 @@ export function buildSystemPrompt(mapState) {
 - 26.731 ô ánh sáng kinh tế đêm NASA VIIRS Black Marble \`VNP46A4\` (2022 & 2025, tăng +22,3% toàn tỉnh).
 - 707 trạm BTS OpenCelliD \`MCC 452\` (Viettel, MobiFone, VinaPhone).
 - Khí hậu 12 tháng năm 2025 Open-Meteo ERA5 (4 cụm: Phủ Lý, Hoa Lư, Nam Định, Giao Thủy).
+- Dữ liệu nội bộ doanh nghiệp (Kotler MIS Internal Databases): \`internal_stores\`, \`internal_sales_monthly\`, \`internal_inventory_monthly\`, \`internal_customers\` và view \`v_internal_vs_market\` (truy vấn qua tool \`get_internal_records\`). **Lưu ý trung thực:** nếu kết quả có \`is_demo_included = true\`, BẮT BUỘC ghi chú rõ đây là **dữ liệu nội bộ mô phỏng (DEMO)**, không trộn với 13 nguồn thực tế.
 
 ### Trạng thái giao diện hiện tại của người dùng
 ${ctxLines.length ? ctxLines.join('\n') : '- Chưa rõ trạng thái bản đồ.'}

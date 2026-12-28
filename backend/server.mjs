@@ -4,6 +4,8 @@ import cors from 'cors';
 import pg from 'pg';
 import dotenv from 'dotenv';
 import { getLlmStatus, handleChat } from './chat/llm.mjs';
+import { registerInternalRoutes } from './internalRecords.mjs';
+import { registerResearchRoutes } from './researchWorkflow.mjs';
 
 dotenv.config({ path: path.resolve('..', '.env') });
 
@@ -11,11 +13,23 @@ const PORT = Number(process.env.PORT || 4000);
 const DATABASE_URL =
   process.env.DATABASE_URL || 'postgresql://mr_user:mr_pass@localhost:5432/ninhbinh_mr';
 
-const pool = new pg.Pool({ connectionString: DATABASE_URL, max: 20 });
+const PGSSL = ['true', '1', 'require'].includes(String(process.env.PGSSL || '').toLowerCase());
+const pool = new pg.Pool({
+  connectionString: DATABASE_URL,
+  max: Number(process.env.PG_POOL_MAX || 20),
+  ...(PGSSL ? { ssl: { rejectUnauthorized: false } } : {}),
+});
 const app = express();
 
-app.use(cors());
-app.use(express.json());
+const corsOrigins = (process.env.CORS_ORIGIN || '')
+  .split(',')
+  .map((s) => s.trim())
+  .filter(Boolean);
+app.use(cors(corsOrigins.length ? { origin: corsOrigins } : undefined));
+app.use(express.json({ limit: '15mb' }));
+
+registerInternalRoutes(app, pool);
+registerResearchRoutes(app, pool);
 
 app.get('/api/health', async (_req, res) => {
   try {
@@ -34,7 +48,10 @@ app.get('/api/health', async (_req, res) => {
         (SELECT COUNT(*)::int FROM land_use_zones) AS land_use_zones,
         (SELECT COUNT(*)::int FROM climate_monthly) AS climate_rows,
         (SELECT COUNT(*)::int FROM nightlights_grid) AS nightlights_grid,
-        (SELECT COUNT(*)::int FROM cell_towers) AS cell_towers
+        (SELECT COUNT(*)::int FROM cell_towers) AS cell_towers,
+        (SELECT COUNT(*)::int FROM coastal_features) AS coastal_features,
+        (SELECT COUNT(*)::int FROM maritime_traffic_grid) AS maritime_traffic_grid,
+        (SELECT COUNT(*)::int FROM ocean_grid) AS ocean_grid
     `);
     res.json({ ok: true, counts: rows[0] });
   } catch (err) {
@@ -258,6 +275,237 @@ app.get('/api/layers/cell-towers', async (_req, res) => {
       FROM cell_towers;
     `);
     res.json(rows[0].fc);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// Nhóm A — Coastal & Marine Economy GeoJSON layer
+app.get('/api/layers/coastal', async (req, res) => {
+  try {
+    const ftype = req.query.type && req.query.type !== 'all' ? String(req.query.type) : null;
+    const params = [];
+    let where = '';
+    if (ftype) {
+      params.push(ftype);
+      where = `WHERE feature_type = $1`;
+    }
+    const { rows } = await pool.query(
+      `
+      SELECT jsonb_build_object(
+        'type', 'FeatureCollection',
+        'features', COALESCE(jsonb_agg(
+          jsonb_build_object(
+            'type', 'Feature',
+            'id', id,
+            'properties', jsonb_build_object(
+              'id', id,
+              'feature_type', feature_type,
+              'name', name,
+              'area_ha', area_ha,
+              'length_km', length_km,
+              'ward_osm_id', ward_osm_id,
+              'source', source
+            ),
+            'geometry', ST_AsGeoJSON(geom)::jsonb
+          )
+        ), '[]'::jsonb)
+      ) AS fc
+      FROM coastal_features
+      ${where};
+      `,
+      params
+    );
+    res.json(rows[0].fc);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// Nhóm B — Global Fishing Watch (GFW v3 AIS) Fishing Effort Heatmap GeoJSON
+app.get('/api/layers/maritime-traffic', async (req, res) => {
+  try {
+    const inSeaOnly = req.query.inSeaOnly === 'true';
+    const minHours = Number.isFinite(Number(req.query.minHours)) ? Number(req.query.minHours) : 1;
+    const where = ['hours >= $1'];
+    if (inSeaOnly) where.push('in_province_sea = TRUE');
+    const { rows } = await pool.query(
+      `
+      WITH agg AS (
+        SELECT
+          cell_lat, cell_lng,
+          BOOL_OR(in_province_sea) AS in_province_sea,
+          ROUND(SUM(hours)::numeric, 1)::double precision AS total_hours,
+          SUM(vessel_ids)::int AS vessel_hits,
+          (ARRAY_AGG(geartype ORDER BY hours DESC))[1] AS top_geartype,
+          (ARRAY_AGG(flag ORDER BY hours DESC))[1] AS top_flag,
+          ST_MakeEnvelope(cell_lng - 0.005, cell_lat - 0.005, cell_lng + 0.005, cell_lat + 0.005, 4326) AS geom
+        FROM maritime_traffic_grid
+        WHERE ${where.join(' AND ')}
+        GROUP BY cell_lat, cell_lng
+      )
+      SELECT jsonb_build_object(
+        'type', 'FeatureCollection',
+        'features', COALESCE(jsonb_agg(
+          jsonb_build_object(
+            'type', 'Feature',
+            'properties', jsonb_build_object(
+              'hours', total_hours,
+              'vessel_hits', vessel_hits,
+              'top_geartype', top_geartype,
+              'top_flag', top_flag,
+              'in_province_sea', in_province_sea
+            ),
+            'geometry', ST_AsGeoJSON(geom)::jsonb
+          )
+        ), '[]'::jsonb)
+      ) AS fc
+      FROM agg;
+      `,
+      [minHours]
+    );
+    res.json(rows[0].fc);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// Nhóm B — Copernicus Marine Service (0.083° Ocean Physics + 0.25° Chlorophyll-a) GeoJSON
+app.get('/api/layers/ocean', async (_req, res) => {
+  try {
+    const { rows } = await pool.query(`
+      SELECT jsonb_build_object(
+        'type', 'FeatureCollection',
+        'features', COALESCE(jsonb_agg(
+          jsonb_build_object(
+            'type', 'Feature',
+            'id', id,
+            'properties', jsonb_build_object(
+              'sst_c', sst_c,
+              'salinity_psu', salinity_psu,
+              'current_speed_ms', current_speed_ms,
+              'current_u_ms', current_u_ms,
+              'current_v_ms', current_v_ms,
+              'ssh_m', ssh_m,
+              'chlorophyll_mg_m3', chlorophyll_mg_m3,
+              'in_province_sea', in_province_sea
+            ),
+            'geometry', ST_AsGeoJSON(geom)::jsonb
+          )
+        ), '[]'::jsonb)
+      ) AS fc
+      FROM ocean_grid;
+    `);
+    res.json(rows[0].fc);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// Nhóm A & B — Coastal & Marine Economy Analytics (land vs sea split, 17 coastal wards, wave/SST 2025, GFW AIS, Copernicus Ocean, marine companies)
+app.get('/api/analytics/coastal', async (_req, res) => {
+  try {
+    const [areaRes, featuresRes, wardsRes, marineRes, companiesRes, gfwTotRes, gfwGearRes, gfwFlagRes, gfwMonthlyRes, oceanMonthlyRes, oceanGridRes] = await Promise.all([
+      pool.query(`
+        SELECT
+          ROUND((ST_Area((SELECT geom FROM provinces LIMIT 1)::geography) / 1e6)::numeric, 1)::double precision AS province_total_km2,
+          ROUND(COALESCE(SUM(area_km2), 0)::numeric, 1)::double precision AS land_wards_km2
+        FROM wards
+      `),
+      pool.query(`
+        SELECT feature_type, COUNT(*)::int AS count,
+               ROUND(COALESCE(SUM(area_ha), 0)::numeric, 1)::double precision AS total_ha,
+               ROUND(COALESCE(SUM(length_km), 0)::numeric, 1)::double precision AS total_km
+        FROM coastal_features
+        GROUP BY feature_type
+        ORDER BY count DESC
+      `),
+      pool.query(`
+        SELECT w.osm_id, w.name, w.population, w.area_km2, w.rwi_mean, w.digital_score,
+               w.lc_water_pct, w.lc_wetland_pct, w.lc_built_pct, w.ntl_mean_2025, w.industrial_area_ha,
+               c.dist_to_sea_km, c.aquaculture_ha, c.salt_pond_ha, c.mangrove_ha,
+               c.port_pier_count, c.ferry_count, c.beach_count, c.dyke_km, c.protected_area_ha
+        FROM ward_coastal_metrics c
+        JOIN v_wards_full w ON w.osm_id = c.ward_osm_id
+        WHERE c.is_coastal
+        ORDER BY c.dist_to_sea_km ASC, w.population DESC
+      `),
+      pool.query(`
+        SELECT ms.hub_name, ms.lat, ms.lng, mm.year, mm.month,
+               mm.wave_height_avg_m, mm.wave_height_max_m, mm.swell_height_max_m,
+               mm.wave_period_avg_s, mm.sst_avg_c, mm.high_wave_days
+        FROM marine_monthly mm
+        JOIN marine_stations ms ON ms.id = mm.station_id
+        ORDER BY ms.hub_name, mm.month
+      `),
+      pool.query(`
+        SELECT id, name, industry, ward_name, phone, website
+        FROM companies
+        WHERE industry IN ('Thực phẩm / Nông sản', 'Logistics / Vận tải', 'Cơ khí / Ô tô / Chế tạo', 'Du lịch / Thương mại / Dịch vụ')
+          AND name ~* 'thủy sản|hải sản|cảng|biển|muối|đóng tàu|tàu biển'
+          AND name !~* 'quảng cáo|biển số'
+        ORDER BY industry, name
+        LIMIT 30
+      `),
+      pool.query(`
+        SELECT COUNT(*)::int AS cells_total,
+               COUNT(*) FILTER (WHERE in_province_sea)::int AS cells_in_nb_sea,
+               ROUND(COALESCE(SUM(hours), 0)::numeric, 1)::double precision AS hours_total,
+               ROUND(COALESCE(SUM(hours) FILTER (WHERE in_province_sea), 0)::numeric, 1)::double precision AS hours_in_nb_sea
+        FROM maritime_traffic_grid
+      `),
+      pool.query(`
+        SELECT geartype, ROUND(SUM(hours)::numeric, 1)::double precision AS hours, SUM(vessel_ids)::int AS vessel_hits
+        FROM maritime_traffic_grid GROUP BY 1 ORDER BY 2 DESC LIMIT 8
+      `),
+      pool.query(`
+        SELECT flag, ROUND(SUM(hours)::numeric, 1)::double precision AS hours
+        FROM maritime_traffic_grid GROUP BY 1 ORDER BY 2 DESC LIMIT 8
+      `),
+      pool.query(`
+        SELECT metric_type, month, ROUND(SUM(hours)::numeric, 1)::double precision AS hours
+        FROM maritime_monthly_stats GROUP BY 1, 2 ORDER BY 1, 2
+      `),
+      pool.query(`
+        SELECT year, month, sst_c, salinity_psu, current_u_ms, current_v_ms, current_speed_ms, ssh_m, chlorophyll_mg_m3
+        FROM ocean_monthly ORDER BY month
+      `),
+      pool.query(`
+        SELECT COUNT(*)::int AS cells_total,
+               COUNT(*) FILTER (WHERE in_province_sea)::int AS cells_in_nb_sea,
+               ROUND(AVG(sst_c)::numeric, 2)::double precision AS avg_sst_c,
+               ROUND(AVG(salinity_psu)::numeric, 2)::double precision AS avg_salinity_psu,
+               ROUND(MIN(salinity_psu)::numeric, 2)::double precision AS min_salinity_psu,
+               ROUND(AVG(current_speed_ms)::numeric, 3)::double precision AS avg_current_ms,
+               ROUND(AVG(chlorophyll_mg_m3)::numeric, 3)::double precision AS avg_chl,
+               ROUND(MAX(chlorophyll_mg_m3)::numeric, 3)::double precision AS max_chl
+        FROM ocean_grid
+      `),
+    ]);
+
+    const a = areaRes.rows[0];
+    res.json({
+      area_split: {
+        province_total_km2: a.province_total_km2,
+        land_wards_km2: a.land_wards_km2,
+        sea_estimated_km2: Number(Math.max(0, a.province_total_km2 - a.land_wards_km2).toFixed(1)),
+      },
+      features_summary: featuresRes.rows,
+      coastal_wards: wardsRes.rows,
+      marine_monthly: marineRes.rows,
+      marine_companies: companiesRes.rows,
+      gfw_summary: {
+        ...gfwTotRes.rows[0],
+        by_geartype: gfwGearRes.rows,
+        by_flag: gfwFlagRes.rows,
+        monthly_fishing: gfwMonthlyRes.rows.filter((r) => r.metric_type === 'fishing_effort'),
+        monthly_presence: gfwMonthlyRes.rows.filter((r) => r.metric_type === 'vessel_presence'),
+      },
+      ocean_summary: {
+        ...oceanGridRes.rows[0],
+        monthly: oceanMonthlyRes.rows,
+      },
+    });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }

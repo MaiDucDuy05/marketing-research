@@ -240,6 +240,26 @@ export const TOOL_DECLARATIONS = [
       required: ['chart_type', 'title', 'x_key', 'series', 'data'],
     },
   },
+  {
+    name: 'get_internal_records',
+    description:
+      'Đọc dữ liệu nội bộ doanh nghiệp (Kotler MIS Internal Databases): cửa hàng, doanh thu/giá vốn/chi phí marketing/lợi nhuận, tồn kho & đứt hàng, phân khúc CRM ẩn danh và bảng so sánh nội bộ vs thị trường ngoài (v_internal_vs_market). Luôn ghi rõ nếu dữ liệu có cờ is_demo=true.',
+    parameters: {
+      type: 'object',
+      properties: {
+        scope: {
+          type: 'string',
+          enum: ['overview', 'monthly', 'by_ward', 'crm', 'inventory', 'untapped_high_rwi'],
+          description: 'Góc phân tích dữ liệu nội bộ cần lấy.',
+        },
+        ward_query: {
+          type: 'string',
+          description: 'Tên xã/phường cần lọc (tùy chọn).',
+        },
+        limit: { type: 'integer', description: 'Số dòng tối đa (mặc định 10).' },
+      },
+    },
+  },
 ];
 
 function stripPrefix(s) {
@@ -895,6 +915,93 @@ export async function executeTool(name, args, ctx) {
     };
     charts.push(spec);
     return { rendered: true, chart_id: spec.id, chart_type: chartType, points: spec.data.length };
+  }
+
+  if (name === 'get_internal_records') {
+    const scope = String(args?.scope || 'overview');
+    const lim = Math.max(1, Math.min(20, Number(args?.limit) || 10));
+    const demoRes = await pool.query(`
+      SELECT
+        (SELECT COUNT(*)::int FROM internal_stores) AS stores,
+        (SELECT COUNT(*)::int FROM internal_sales_monthly) AS sales_rows,
+        (SELECT COUNT(*)::int FROM internal_inventory_monthly) AS inv_rows,
+        (SELECT COUNT(*)::int FROM internal_customers) AS customers,
+        (SELECT COALESCE(BOOL_OR(is_demo), false) FROM internal_import_batches) AS is_demo_included
+    `);
+    const meta = demoRes.rows[0];
+    if (meta.stores === 0 && meta.sales_rows === 0 && meta.inv_rows === 0 && meta.customers === 0) {
+      return { has_data: false, message: 'Chưa có dữ liệu nội bộ nào được import vào hệ thống.' };
+    }
+
+    if (scope === 'monthly') {
+      const { rows } = await pool.query(`
+        SELECT TO_CHAR(period_month, 'YYYY-MM') AS month,
+               SUM(orders_count)::int AS orders,
+               ROUND(SUM(revenue)::numeric, 0)::double precision AS revenue,
+               ROUND(SUM(revenue - cogs)::numeric, 0)::double precision AS gross_profit,
+               ROUND(SUM(marketing_cost)::numeric, 0)::double precision AS marketing_cost,
+               ROUND(SUM(revenue - cogs - marketing_cost - operating_cost)::numeric, 0)::double precision AS net_profit
+        FROM internal_sales_monthly
+        GROUP BY period_month ORDER BY period_month
+      `);
+      return { ...meta, has_data: true, scope, monthly: rows };
+    }
+    if (scope === 'crm') {
+      const { rows } = await pool.query(`
+        SELECT COALESCE(segment, 'Khác') AS segment, COUNT(*)::int AS customers,
+               SUM(total_orders)::int AS orders,
+               ROUND(SUM(total_spend)::numeric, 0)::double precision AS spend,
+               ROUND(AVG(total_spend)::numeric, 0)::double precision AS avg_ltv
+        FROM internal_customers GROUP BY 1 ORDER BY spend DESC
+      `);
+      return { ...meta, has_data: true, scope, segments: rows };
+    }
+    if (scope === 'inventory') {
+      const { rows } = await pool.query(`
+        SELECT COALESCE(s.name, i.store_code) AS store_name, TO_CHAR(i.period_month, 'YYYY-MM') AS month,
+               i.product_category, i.stock_qty, i.stockout_days, w.name AS ward_name
+        FROM internal_inventory_monthly i
+        LEFT JOIN internal_stores s ON s.id = i.store_id
+        LEFT JOIN wards w ON w.osm_id = i.ward_osm_id
+        WHERE i.stockout_days > 0
+        ORDER BY i.stockout_days DESC LIMIT $1
+      `, [lim]);
+      return { ...meta, has_data: true, scope, stockout_alerts: rows };
+    }
+    if (scope === 'untapped_high_rwi') {
+      const { rows } = await pool.query(`
+        SELECT name, unit_type, population, poi_count, rwi_mean, digital_score, ntl_growth_22_25_pct
+        FROM v_internal_vs_market
+        WHERE store_count = 0 AND revenue = 0 AND rwi_mean IS NOT NULL
+        ORDER BY rwi_mean DESC, population DESC LIMIT $1
+      `, [lim]);
+      return { ...meta, has_data: true, scope, untapped_high_rwi_wards: rows };
+    }
+    if (scope === 'by_ward') {
+      const q = args?.ward_query ? `%${stripPrefix(args.ward_query)}%` : null;
+      const { rows } = q
+        ? await pool.query(`
+            SELECT name, population, rwi_mean, poi_count, store_count, orders_count, revenue,
+                   gross_profit, net_profit, gross_margin_pct, roas, revenue_per_10k_pop, stockout_days, customer_count, avg_ltv
+            FROM v_internal_vs_market WHERE name ILIKE $1 ORDER BY revenue DESC LIMIT $2
+          `, [q, lim])
+        : await pool.query(`
+            SELECT name, population, rwi_mean, poi_count, store_count, orders_count, revenue,
+                   gross_profit, net_profit, gross_margin_pct, roas, revenue_per_10k_pop, stockout_days, customer_count, avg_ltv
+            FROM v_internal_vs_market WHERE revenue > 0 OR store_count > 0 ORDER BY revenue DESC LIMIT $1
+          `, [lim]);
+      return { ...meta, has_data: true, scope, wards: rows };
+    }
+    const { rows } = await pool.query(`
+      SELECT COALESCE(SUM(orders_count),0)::int AS total_orders,
+             ROUND(COALESCE(SUM(revenue),0)::numeric,0)::double precision AS total_revenue,
+             ROUND(COALESCE(SUM(revenue - cogs),0)::numeric,0)::double precision AS gross_profit,
+             ROUND(COALESCE(SUM(marketing_cost),0)::numeric,0)::double precision AS marketing_cost,
+             ROUND(COALESCE(SUM(revenue - cogs - marketing_cost - operating_cost),0)::numeric,0)::double precision AS net_profit,
+             CASE WHEN SUM(marketing_cost) > 0 THEN ROUND((SUM(revenue)/SUM(marketing_cost))::numeric, 2)::double precision ELSE 0 END AS roas
+      FROM internal_sales_monthly
+    `);
+    return { ...meta, has_data: true, scope: 'overview', summary: rows[0] };
   }
 
   return { error: `Unknown tool: ${name}` };
