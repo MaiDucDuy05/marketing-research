@@ -1524,6 +1524,10 @@ export default function App() {
             setLayers((prev) => ({ ...prev, pois: true }));
             navigatePage('map');
           }}
+          onSendToMarketing={(tab, osmIds) => {
+            setMarketingPrefill({ tab, osmIds, ts: Date.now() });
+            navigatePage('marketing');
+          }}
         />
       )}
 

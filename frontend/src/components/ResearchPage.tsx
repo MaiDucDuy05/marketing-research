@@ -4,15 +4,21 @@ import {
   AlertTriangle,
   ArrowRight,
   Calculator,
+  Check,
   CheckCircle2,
   ClipboardCheck,
+  Copy,
   Database,
   Download,
+  ExternalLink,
   FileText,
   FlaskConical,
   MapPin,
+  Megaphone,
   Plus,
   Printer,
+  Save,
+  Scale,
   ShieldCheck,
   Sparkles,
   Target,
@@ -157,7 +163,17 @@ interface ResearchPageProps {
   poiCategories: string[];
   onSelectWardOnMap: (osmId: number) => void;
   onApplyToMap: (opts: { poiCategory: string }) => void;
+  onSendToMarketing?: (tab: 'compare' | 'campaign', osmIds: number[]) => void;
 }
+
+const PROJECT_TEMPLATES: Array<{ label: string; title: string }> = [
+  { label: 'Trà sữa / F&B', title: 'Nghiên cứu mở quán trà sữa Ninh Bình 2026' },
+  { label: 'Nhà thuốc', title: 'Nghiên cứu mở nhà thuốc Ninh Bình 2026' },
+  { label: 'Tiệm Nail / Spa', title: 'Nghiên cứu mở tiệm nail & spa Ninh Bình 2026' },
+  { label: 'Siêu thị mini', title: 'Nghiên cứu mở siêu thị mini Ninh Bình 2026' },
+  { label: 'Kho giao hàng', title: 'Nghiên cứu mở kho giao hàng logistics Ninh Bình 2026' },
+  { label: 'Homestay / Du lịch', title: 'Nghiên cứu mở homestay du lịch Ninh Bình 2026' },
+];
 
 const GOAL_META: Record<ResearchProject['business_goal'], { label: string; weights: MpiWeights }> = {
   new_store: { label: 'Mở cửa hàng / Điểm bán mới', weights: { pop: 35, rwi: 35, gap: 20, road: 10 } },
@@ -283,11 +299,15 @@ export default function ResearchPage({
   poiCategories,
   onSelectWardOnMap,
   onApplyToMap,
+  onSendToMarketing,
 }: ResearchPageProps) {
   const [step, setStep] = useState<1 | 2 | 3 | 4>(1);
   const [projects, setProjects] = useState<ResearchProject[]>([]);
   const [activeId, setActiveId] = useState<number | null>(null);
   const [draft, setDraft] = useState<ResearchProject | null>(null);
+  const [dirty, setDirty] = useState(false);
+  const [lastSavedAt, setLastSavedAt] = useState<string | null>(null);
+  const [copiedMd, setCopiedMd] = useState(false);
   const [newHypothesis, setNewHypothesis] = useState('');
   const [newQuestion, setNewQuestion] = useState('');
   const [newTitle, setNewTitle] = useState('');
@@ -299,6 +319,18 @@ export default function ResearchPage({
   const [busy, setBusy] = useState<string | null>(null);
   const [notice, setNotice] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
   const fileRef = useRef<HTMLInputElement | null>(null);
+  const loadedIdRef = useRef<number | null>(null);
+
+  const fmtTime = (iso?: string | null) => {
+    const dt = iso ? new Date(iso) : new Date();
+    if (Number.isNaN(dt.getTime())) return null;
+    return dt.toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' });
+  };
+
+  const updateDraft = (next: ResearchProject) => {
+    setDraft(next);
+    setDirty(true);
+  };
 
   const flash = (kind: 'ok' | 'err', text: string) => {
     setNotice({ kind, text });
@@ -311,8 +343,11 @@ export default function ResearchPage({
     const list: ResearchProject[] = d.projects || [];
     setProjects(list);
     if (list.length > 0 && activeId === null) {
+      loadedIdRef.current = list[0].id;
       setActiveId(list[0].id);
       setDraft(list[0]);
+      setDirty(false);
+      setLastSavedAt(fmtTime(list[0].updated_at));
     }
   }, [apiUrl, activeId]);
 
@@ -343,8 +378,15 @@ export default function ResearchPage({
 
   useEffect(() => {
     if (activeId) {
-      const found = projects.find((p) => p.id === activeId);
-      if (found) setDraft(found);
+      if (loadedIdRef.current !== activeId) {
+        const found = projects.find((p) => p.id === activeId);
+        if (found) {
+          loadedIdRef.current = activeId;
+          setDraft(found);
+          setDirty(false);
+          setLastSavedAt(fmtTime(found.updated_at));
+        }
+      }
       loadProjectDetails(activeId).catch(() => {});
     }
   }, [activeId, projects, loadProjectDetails]);
@@ -364,8 +406,12 @@ export default function ResearchPage({
       setNewTitle('');
       setCreating(false);
       setProjects((prev) => [d.project, ...prev]);
+      loadedIdRef.current = d.project.id;
       setActiveId(d.project.id);
       setDraft(d.project);
+      setDirty(false);
+      setLastSavedAt(fmtTime(d.project.updated_at));
+      setStep(1);
       flash(
         'ok',
         `Đã tạo "${d.project.title}" — tự nhận diện ngành: ${d.project.target_poi_category}${d.project.target_keyword ? ` (từ khóa: ${d.project.target_keyword})` : ''}`
@@ -377,8 +423,8 @@ export default function ResearchPage({
     }
   };
 
-  const saveDraft = async (override?: Partial<ResearchProject>) => {
-    if (!draft) return;
+  const saveDraft = async (override?: Partial<ResearchProject>, silent = false): Promise<boolean> => {
+    if (!draft) return false;
     setBusy('save');
     try {
       const payload = { ...draft, ...(override || {}) };
@@ -391,13 +437,26 @@ export default function ResearchPage({
       if (!r.ok) throw new Error(d.error || 'Lưu thất bại');
       setProjects((prev) => prev.map((p) => (p.id === d.project.id ? { ...p, ...d.project } : p)));
       setDraft(d.project);
+      setDirty(false);
+      setLastSavedAt(fmtTime(d.project.updated_at));
       await loadProjectDetails(d.project.id);
-      flash('ok', 'Đã lưu kế hoạch nghiên cứu vào PostgreSQL.');
+      if (!silent) flash('ok', 'Đã lưu kế hoạch nghiên cứu vào PostgreSQL.');
+      return true;
     } catch (e: any) {
       flash('err', e.message);
+      return false;
     } finally {
       setBusy(null);
     }
+  };
+
+  const goStep = async (next: 1 | 2 | 3 | 4) => {
+    if (next === step) return;
+    if (dirty && draft && busy !== 'save') {
+      const ok = await saveDraft(undefined, true);
+      if (ok) flash('ok', `Đã tự động lưu nháp trước khi chuyển sang Bước ${next}.`);
+    }
+    setStep(next);
   };
 
   const deleteProject = async (id: number) => {
@@ -406,11 +465,17 @@ export default function ResearchPage({
     const rest = projects.filter((p) => p.id !== id);
     setProjects(rest);
     if (rest.length) {
+      loadedIdRef.current = rest[0].id;
       setActiveId(rest[0].id);
       setDraft(rest[0]);
+      setDirty(false);
+      setLastSavedAt(fmtTime(rest[0].updated_at));
     } else {
+      loadedIdRef.current = null;
       setActiveId(null);
       setDraft(null);
+      setDirty(false);
+      setLastSavedAt(null);
       setRanking(null);
       setSurvey(null);
     }
@@ -482,6 +547,8 @@ export default function ResearchPage({
       if (!r.ok) throw new Error(d.error || 'Sinh báo cáo thất bại');
       setProjects((prev) => prev.map((p) => (p.id === d.project.id ? { ...p, ...d.project } : p)));
       setDraft(d.project);
+      setDirty(false);
+      setLastSavedAt(fmtTime(d.project.updated_at));
       setRanking(d.ranking);
       setSurvey(d.survey);
       flash('ok', `Đã tổng hợp & lưu báo cáo (${d.project.report_model}).`);
@@ -490,6 +557,30 @@ export default function ResearchPage({
     } finally {
       setBusy(null);
     }
+  };
+
+  const copySurveyLink = () => {
+    if (!draft) return;
+    const url = `${window.location.origin}/survey/${draft.id}`;
+    navigator.clipboard?.writeText(url).catch(() => {});
+    flash('ok', `Đã copy link khảo sát công khai: ${url}`);
+  };
+
+  const openSurveyForm = () => {
+    if (!draft) return;
+    window.open(`/survey/${draft.id}`, '_blank', 'noopener');
+  };
+
+  const copyMarkdown = () => {
+    if (!draft?.report_markdown) return;
+    navigator.clipboard?.writeText(draft.report_markdown).then(
+      () => {
+        setCopiedMd(true);
+        setTimeout(() => setCopiedMd(false), 2200);
+        flash('ok', 'Đã copy toàn bộ báo cáo Markdown vào bộ nhớ tạm.');
+      },
+      () => flash('err', 'Không copy được clipboard trên trình duyệt này.')
+    );
   };
 
   const downloadMarkdown = () => {
@@ -509,12 +600,47 @@ export default function ResearchPage({
     return calcSampleSize(samplePop, sp.confidence || 95, sp.margin_error || 5, sp.proportion || 0.5);
   }, [draft, samplePop]);
 
-  const STEPS: Array<{ id: 1 | 2 | 3 | 4; label: string; sub: string }> = [
-    { id: 1, label: 'Bước 1 • Mục tiêu', sub: 'Problem & Objectives (tr.130)' },
-    { id: 2, label: 'Bước 2 • Kế hoạch', sub: 'Secondary + Primary (tr.131)' },
-    { id: 3, label: 'Bước 3 • Triển khai', sub: 'Chất lượng & Khảo sát (tr.140)' },
-    { id: 4, label: 'Bước 4 • Báo cáo', sub: 'Diễn giải STP/4Ps (tr.140)' },
+  const step1Done = Boolean(draft?.title?.trim() && draft?.problem_statement?.trim());
+  const questionCount = draft?.survey_questions?.length || 0;
+  const surveyTotal = survey?.total || 0;
+  const surveyPctNum = sampleSize > 0 ? Math.min(100, (surveyTotal / sampleSize) * 100) : 0;
+  const surveyPctText = sampleSize > 0 ? ((surveyTotal / sampleSize) * 100).toFixed(1).replace('.', ',') : '0,0';
+  const surveyRemaining = Math.max(0, sampleSize - surveyTotal);
+  const reportDone = Boolean(draft?.report_markdown?.trim());
+
+  const STEPS: Array<{ id: 1 | 2 | 3 | 4; label: string; sub: string; badge: string; done?: boolean }> = [
+    {
+      id: 1,
+      label: 'Bước 1 • Mục tiêu',
+      sub: 'Xác định vấn đề & mục tiêu',
+      badge: step1Done ? '✓ Đủ mục tiêu' : 'Cần bổ sung',
+      done: step1Done,
+    },
+    {
+      id: 2,
+      label: 'Bước 2 • Kế hoạch',
+      sub: 'Thứ cấp, cỡ mẫu & bảng hỏi',
+      badge: `n=${fmt(sampleSize)} • ${questionCount} câu`,
+      done: questionCount >= 3,
+    },
+    {
+      id: 3,
+      label: 'Bước 3 • Triển khai',
+      sub: 'Kiểm định & thu thập phiếu',
+      badge: `${surveyTotal} / ${fmt(sampleSize)} phiếu (${surveyPctText}%)`,
+      done: surveyTotal >= sampleSize && sampleSize > 0,
+    },
+    {
+      id: 4,
+      label: 'Bước 4 • Báo cáo',
+      sub: 'Diễn giải STP & 4Ps',
+      badge: reportDone ? '✓ Đã có báo cáo' : 'Chưa tổng hợp',
+      done: reportDone,
+    },
   ];
+
+  const top4Ids = (ranking?.top_wards || []).slice(0, 4).map((w) => w.osm_id);
+  const top6Ids = (ranking?.top_wards || []).slice(0, 6).map((w) => w.osm_id);
 
   const qm = quality?.metrics;
 
@@ -523,13 +649,43 @@ export default function ResearchPage({
       <div className="page-container">
         <div className="page-head">
           <div>
-            <div className="page-eyebrow">KOTLER &amp; ARMSTRONG (17E) • CHƯƠNG 4 • FIGURE 4.2</div>
+            <div className="page-eyebrow">MARKETING RESEARCH WORKSPACE • QUY TRÌNH 4 BƯỚC</div>
             <h1 className="page-title">Quy trình Nghiên cứu Thị trường 4 Bước</h1>
             <p className="page-subtitle">
               Khép kín vòng đời Marketing Research: xác định mục tiêu → lập kế hoạch Secondary &amp; Primary → kiểm soát chất lượng &amp; thu thập khảo sát ẩn danh → tổng hợp báo cáo STP/4Ps lưu trong PostgreSQL.
             </p>
           </div>
-          <div className="page-actions" style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+          <div className="page-actions no-print" style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+            {draft && (
+              <button
+                type="button"
+                disabled={busy === 'save'}
+                onClick={() => saveDraft()}
+                title={dirty ? 'Bấm để lưu ngay' : 'Trạng thái đồng bộ dữ liệu'}
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 6,
+                  padding: '7px 11px',
+                  borderRadius: 999,
+                  border: `1px solid ${busy === 'save' ? '#bfdbfe' : dirty ? '#fcd34d' : '#a7f3d0'}`,
+                  background: busy === 'save' ? '#eff6ff' : dirty ? '#fffbeb' : '#ecfdf5',
+                  color: busy === 'save' ? '#1d4ed8' : dirty ? '#92400e' : '#065f46',
+                  fontWeight: 700,
+                  fontSize: 12,
+                  cursor: dirty ? 'pointer' : 'default',
+                }}
+              >
+                <Save size={12} />
+                {busy === 'save'
+                  ? 'Đang lưu...'
+                  : dirty
+                    ? 'Chưa lưu'
+                    : lastSavedAt
+                      ? `Đã lưu lúc ${lastSavedAt}`
+                      : 'Đã đồng bộ'}
+              </button>
+            )}
             <button
               className="btn-outline"
               style={{ display: 'inline-flex', alignItems: 'center', gap: 6, padding: '8px 13px', borderRadius: 8, border: '1px solid #cbd5e1', background: '#fff', cursor: 'pointer', fontWeight: 600, fontSize: 13 }}
@@ -542,6 +698,7 @@ export default function ResearchPage({
 
         {notice && (
           <div
+            className="no-print"
             style={{
               marginBottom: 14,
               padding: '10px 14px',
@@ -559,14 +716,14 @@ export default function ResearchPage({
 
         {/* Create new project inline bar */}
         {(creating || projects.length === 0) && (
-          <div style={{ ...CARD_STYLE, marginBottom: 16, background: '#f8fafc' }}>
+          <div className="no-print" style={{ ...CARD_STYLE, marginBottom: 16, background: '#f8fafc' }}>
             <div style={{ fontWeight: 700, fontSize: 14, marginBottom: 8 }}>
-              {projects.length === 0 ? 'Tạo dự án nghiên cứu đầu tiên theo chuẩn Kotler 17e' : 'Khởi tạo dự án nghiên cứu mới'}
+              {projects.length === 0 ? 'Tạo dự án nghiên cứu đầu tiên' : 'Khởi tạo dự án nghiên cứu mới'}
             </div>
-            <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+            <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginBottom: 10 }}>
               <input
                 style={{ ...INPUT_STYLE, flex: 1, minWidth: 260 }}
-                placeholder="Vd: Mở tiệm nail, Mở nhà thuốc, Quán trà sữa, Phòng gym, Khách sạn..."
+                placeholder="Vd: Mở tiệm nail, Mở nhà thuốc, Quán trà sữa, Siêu thị mini, Homestay..."
                 value={newTitle}
                 onChange={(e) => setNewTitle(e.target.value)}
               />
@@ -577,27 +734,26 @@ export default function ResearchPage({
               >
                 {busy === 'create' ? 'Đang tạo...' : 'Tạo dự án (tự lọc dữ liệu thật)'}
               </button>
-              <button
-                disabled={busy === 'create'}
-                onClick={() => createProject('Nghiên cứu mở quán trà sữa Ninh Bình 2026')}
-                style={{ padding: '8px 12px', borderRadius: 8, border: '1px solid #cbd5e1', background: '#fff', color: '#0f172a', fontWeight: 600, cursor: 'pointer', fontSize: 12.5 }}
-              >
-                Mẫu Trà sữa
-              </button>
-              <button
-                disabled={busy === 'create'}
-                onClick={() => createProject('Nghiên cứu mở nhà thuốc Ninh Bình 2026')}
-                style={{ padding: '8px 12px', borderRadius: 8, border: '1px solid #cbd5e1', background: '#fff', color: '#0f172a', fontWeight: 600, cursor: 'pointer', fontSize: 12.5 }}
-              >
-                Mẫu Nhà thuốc
-              </button>
+            </div>
+            <div style={{ display: 'flex', gap: 7, flexWrap: 'wrap', alignItems: 'center' }}>
+              <span style={{ fontSize: 11.5, fontWeight: 700, color: '#64748b' }}>Mẫu nhanh Ninh Bình:</span>
+              {PROJECT_TEMPLATES.map((tpl) => (
+                <button
+                  key={tpl.label}
+                  disabled={busy === 'create'}
+                  onClick={() => createProject(tpl.title)}
+                  style={{ padding: '6px 11px', borderRadius: 999, border: '1px solid #cbd5e1', background: '#fff', color: '#0f172a', fontWeight: 600, cursor: 'pointer', fontSize: 12 }}
+                >
+                  + {tpl.label}
+                </button>
+              ))}
             </div>
           </div>
         )}
 
         {/* Project selector pills */}
         {projects.length > 0 && (
-          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 14, alignItems: 'center' }}>
+          <div className="no-print" style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 14, alignItems: 'center' }}>
             <span style={{ fontSize: 12, fontWeight: 700, color: '#64748b' }}>Dự án đã lưu:</span>
             {projects.map((p) => (
               <div key={p.id} style={{ display: 'inline-flex', alignItems: 'center', borderRadius: 999, border: `1px solid ${activeId === p.id ? '#14532d' : '#cbd5e1'}`, background: activeId === p.id ? '#ecfdf5' : '#fff', overflow: 'hidden' }}>
@@ -619,27 +775,86 @@ export default function ResearchPage({
           </div>
         )}
 
-        {/* 4-Step Kotler Stepper */}
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 10, marginBottom: 18 }}>
-          {STEPS.map((s) => (
-            <button
-              key={s.id}
-              onClick={() => setStep(s.id)}
-              style={{
-                textAlign: 'left',
-                padding: '12px 14px',
-                borderRadius: 11,
-                border: `1.5px solid ${step === s.id ? '#14532d' : '#e2e8f0'}`,
-                background: step === s.id ? '#14532d' : '#ffffff',
-                color: step === s.id ? '#ffffff' : '#0f172a',
-                cursor: 'pointer',
-                transition: 'all 0.15s ease',
-              }}
-            >
-              <div style={{ fontWeight: 800, fontSize: 13 }}>{s.label}</div>
-              <div style={{ fontSize: 11, opacity: step === s.id ? 0.85 : 0.65, marginTop: 2 }}>{s.sub}</div>
-            </button>
-          ))}
+        {/* 4-Step Process Stepper with Live Status Badges */}
+        <div className="no-print" style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 10, marginBottom: 18 }}>
+          {STEPS.map((s) => {
+            const isActive = step === s.id;
+            return (
+              <button
+                key={s.id}
+                onClick={() => goStep(s.id)}
+                style={{
+                  textAlign: 'left',
+                  padding: '12px 14px',
+                  borderRadius: 11,
+                  border: `1.5px solid ${isActive ? '#14532d' : s.done ? '#bbf7d0' : '#e2e8f0'}`,
+                  background: isActive ? '#14532d' : '#ffffff',
+                  color: isActive ? '#ffffff' : '#0f172a',
+                  cursor: 'pointer',
+                  transition: 'all 0.15s ease',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 4,
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
+                  <div style={{ fontWeight: 800, fontSize: 13 }}>{s.label}</div>
+                  {s.done && (
+                    <span
+                      style={{
+                        width: 8,
+                        height: 8,
+                        borderRadius: '50%',
+                        background: isActive ? '#86efac' : '#16a34a',
+                        flexShrink: 0,
+                      }}
+                    />
+                  )}
+                </div>
+                <div style={{ fontSize: 11, opacity: isActive ? 0.85 : 0.65 }}>{s.sub}</div>
+                <div style={{ marginTop: 2 }}>
+                  <span
+                    style={{
+                      display: 'inline-block',
+                      fontSize: 10.5,
+                      fontWeight: 700,
+                      padding: '2px 7px',
+                      borderRadius: 999,
+                      background: isActive
+                        ? 'rgba(255,255,255,0.18)'
+                        : s.done
+                          ? '#ecfdf5'
+                          : '#f1f5f9',
+                      color: isActive ? '#ecfdf5' : s.done ? '#065f46' : '#475569',
+                    }}
+                  >
+                    {s.badge}
+                  </span>
+                </div>
+                {s.id === 3 && (
+                  <div
+                    style={{
+                      marginTop: 2,
+                      height: 4,
+                      borderRadius: 999,
+                      background: isActive ? 'rgba(255,255,255,0.22)' : '#e2e8f0',
+                      overflow: 'hidden',
+                    }}
+                  >
+                    <div
+                      style={{
+                        width: `${surveyPctNum}%`,
+                        height: '100%',
+                        borderRadius: 999,
+                        background: isActive ? '#86efac' : surveyTotal >= sampleSize ? '#16a34a' : '#7c3aed',
+                        transition: 'width 0.25s ease',
+                      }}
+                    />
+                  </div>
+                )}
+              </button>
+            );
+          })}
         </div>
 
         {/* STEP 1 — DEFINE PROBLEM & OBJECTIVES */}
@@ -654,7 +869,7 @@ export default function ResearchPage({
               <div style={{ display: 'grid', gap: 12 }}>
                 <div>
                   <label style={LABEL_STYLE}>Tên dự án / Research Brief</label>
-                  <input style={INPUT_STYLE} value={draft.title} onChange={(e) => setDraft({ ...draft, title: e.target.value })} />
+                  <input style={INPUT_STYLE} value={draft.title} onChange={(e) => updateDraft({ ...draft, title: e.target.value })} />
                 </div>
                 <div>
                   <label style={LABEL_STYLE}>Phát biểu bài toán kinh doanh (Problem Statement)</label>
@@ -662,16 +877,16 @@ export default function ResearchPage({
                     rows={3}
                     style={INPUT_STYLE}
                     value={draft.problem_statement}
-                    onChange={(e) => setDraft({ ...draft, problem_statement: e.target.value })}
+                    onChange={(e) => updateDraft({ ...draft, problem_statement: e.target.value })}
                   />
                 </div>
                 <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
                   <div>
-                    <label style={LABEL_STYLE}>Loại nghiên cứu (Kotler tr.131)</label>
+                    <label style={LABEL_STYLE}>Loại nghiên cứu</label>
                     <select
                       style={INPUT_STYLE}
                       value={draft.research_type}
-                      onChange={(e) => setDraft({ ...draft, research_type: e.target.value as ResearchProject['research_type'] })}
+                      onChange={(e) => updateDraft({ ...draft, research_type: e.target.value as ResearchProject['research_type'] })}
                     >
                       {Object.entries(TYPE_META).map(([k, v]) => (
                         <option key={k} value={k}>{v.label}</option>
@@ -686,7 +901,7 @@ export default function ResearchPage({
                       value={draft.business_goal}
                       onChange={(e) => {
                         const g = e.target.value as ResearchProject['business_goal'];
-                        setDraft({ ...draft, business_goal: g, mpi_weights: GOAL_META[g].weights });
+                        updateDraft({ ...draft, business_goal: g, mpi_weights: GOAL_META[g].weights });
                       }}
                     >
                       {Object.entries(GOAL_META).map(([k, v]) => (
@@ -701,7 +916,7 @@ export default function ResearchPage({
                     <select
                       style={INPUT_STYLE}
                       value={draft.target_poi_category}
-                      onChange={(e) => setDraft({ ...draft, target_poi_category: e.target.value })}
+                      onChange={(e) => updateDraft({ ...draft, target_poi_category: e.target.value })}
                     >
                       <option value="all">Tất cả 14 nhóm PoI</option>
                       {poiCategories.map((c) => (
@@ -714,7 +929,7 @@ export default function ResearchPage({
                     <select
                       style={INPUT_STYLE}
                       value={draft.unit_filter}
-                      onChange={(e) => setDraft({ ...draft, unit_filter: e.target.value as ResearchProject['unit_filter'] })}
+                      onChange={(e) => updateDraft({ ...draft, unit_filter: e.target.value as ResearchProject['unit_filter'] })}
                     >
                       <option value="all">Toàn tỉnh (129 xã/phường)</option>
                       <option value="Phường">Chỉ 32 Phường đô thị</option>
@@ -729,7 +944,7 @@ export default function ResearchPage({
                       style={INPUT_STYLE}
                       placeholder="Vd: nail,lash,beauty_salon hoặc tra sua hoặc nha thuoc"
                       value={draft.target_keyword || ''}
-                      onChange={(e) => setDraft({ ...draft, target_keyword: e.target.value })}
+                      onChange={(e) => updateDraft({ ...draft, target_keyword: e.target.value })}
                     />
                   </div>
                   <div>
@@ -737,7 +952,7 @@ export default function ResearchPage({
                     <select
                       style={INPUT_STYLE}
                       value={draft.demographic_focus || 'all'}
-                      onChange={(e) => setDraft({ ...draft, demographic_focus: e.target.value as ResearchProject['demographic_focus'] })}
+                      onChange={(e) => updateDraft({ ...draft, demographic_focus: e.target.value as ResearchProject['demographic_focus'] })}
                     >
                       <option value="all">Toàn dân số (4.412.183)</option>
                       <option value="women_15_49">Nữ 15–49 tuổi (1.048.358)</option>
@@ -749,7 +964,7 @@ export default function ResearchPage({
                 </div>
                 <div>
                   <label style={LABEL_STYLE}>Phân khúc khách hàng mục tiêu</label>
-                  <input style={INPUT_STYLE} value={draft.target_segment} onChange={(e) => setDraft({ ...draft, target_segment: e.target.value })} />
+                  <input style={INPUT_STYLE} value={draft.target_segment} onChange={(e) => updateDraft({ ...draft, target_segment: e.target.value })} />
                 </div>
 
                 {/* Hypotheses */}
@@ -760,7 +975,7 @@ export default function ResearchPage({
                       <div key={i} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, background: '#f8fafc', padding: '7px 10px', borderRadius: 8, border: '1px solid #e2e8f0', fontSize: 12.5 }}>
                         <span>{h}</span>
                         <button
-                          onClick={() => setDraft({ ...draft, hypotheses: draft.hypotheses.filter((_, idx) => idx !== i) })}
+                          onClick={() => updateDraft({ ...draft, hypotheses: draft.hypotheses.filter((_, idx) => idx !== i) })}
                           style={{ border: 'none', background: 'transparent', color: '#94a3b8', cursor: 'pointer' }}
                         >
                           <Trash2 size={13} />
@@ -778,7 +993,7 @@ export default function ResearchPage({
                     <button
                       onClick={() => {
                         if (!newHypothesis.trim()) return;
-                        setDraft({ ...draft, hypotheses: [...(draft.hypotheses || []), newHypothesis.trim()] });
+                        updateDraft({ ...draft, hypotheses: [...(draft.hypotheses || []), newHypothesis.trim()] });
                         setNewHypothesis('');
                       }}
                       style={{ padding: '0 14px', borderRadius: 8, border: '1px solid #cbd5e1', background: '#fff', fontWeight: 600, cursor: 'pointer' }}
@@ -803,7 +1018,7 @@ export default function ResearchPage({
                     <MapPin size={14} /> Áp dụng ngành lên Bản đồ
                   </button>
                   <button
-                    onClick={() => setStep(2)}
+                    onClick={() => goStep(2)}
                     style={{ display: 'inline-flex', alignItems: 'center', gap: 6, padding: '9px 14px', borderRadius: 8, border: '1px solid #cbd5e1', background: '#fff', color: '#0f172a', fontWeight: 600, cursor: 'pointer', marginLeft: 'auto' }}
                   >
                     Sang Bước 2 <ArrowRight size={14} />
@@ -832,7 +1047,7 @@ export default function ResearchPage({
                       min={0}
                       max={70}
                       value={draft.mpi_weights[k]}
-                      onChange={(e) => setDraft({ ...draft, mpi_weights: { ...draft.mpi_weights, [k]: Number(e.target.value) } })}
+                      onChange={(e) => updateDraft({ ...draft, mpi_weights: { ...draft.mpi_weights, [k]: Number(e.target.value) } })}
                       style={{ width: '100%' }}
                     />
                   </div>
@@ -858,6 +1073,24 @@ export default function ResearchPage({
                       <b style={{ color: '#14532d' }}>{w.mpi}đ</b>
                     </div>
                   ))}
+                  {onSendToMarketing && top4Ids.length > 0 && (
+                    <div className="no-print" style={{ display: 'flex', gap: 7, marginTop: 10, flexWrap: 'wrap' }}>
+                      <button
+                        type="button"
+                        onClick={() => onSendToMarketing('compare', top4Ids)}
+                        style={{ flex: 1, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 5, padding: '7px 10px', borderRadius: 8, border: '1px solid #cbd5e1', background: '#f8fafc', color: '#0f172a', fontWeight: 700, fontSize: 12, cursor: 'pointer' }}
+                      >
+                        <Scale size={13} /> So sánh Top 4
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onSendToMarketing('campaign', top6Ids)}
+                        style={{ flex: 1, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 5, padding: '7px 10px', borderRadius: 8, border: '1px solid #99f6e4', background: '#f0fdfa', color: '#0f766e', fontWeight: 700, fontSize: 12, cursor: 'pointer' }}
+                      >
+                        <Megaphone size={13} /> Gửi Top 6 Ads
+                      </button>
+                    </div>
+                  )}
                 </div>
               )}
               {ranking && ranking.sample_competitors.length > 0 && (
@@ -893,7 +1126,7 @@ export default function ResearchPage({
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 10 }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                   <Database size={18} color="#1d4ed8" />
-                  <h2 style={{ margin: 0, fontSize: 16 }}>2.1. Kiểm định Dữ liệu Thứ cấp — 4 Tiêu chí Kotler (tr.132)</h2>
+                  <h2 style={{ margin: 0, fontSize: 16 }}>2.1. Kiểm định Dữ liệu Thứ cấp — 4 Tiêu chí</h2>
                 </div>
                 <span style={{ fontSize: 11.5, fontWeight: 700, color: '#065f46', background: '#ecfdf5', padding: '4px 10px', borderRadius: 999 }}>
                   13 nguồn (+ Terrarium DEM 3D)
@@ -951,7 +1184,7 @@ export default function ResearchPage({
                     <select
                       style={INPUT_STYLE}
                       value={draft.sampling_plan.confidence}
-                      onChange={(e) => setDraft({ ...draft, sampling_plan: { ...draft.sampling_plan, confidence: Number(e.target.value) as 90 | 95 | 99 } })}
+                      onChange={(e) => updateDraft({ ...draft, sampling_plan: { ...draft.sampling_plan, confidence: Number(e.target.value) as 90 | 95 | 99 } })}
                     >
                       <option value={90}>90% (Z = 1,645)</option>
                       <option value={95}>95% (Z = 1,96)</option>
@@ -966,17 +1199,17 @@ export default function ResearchPage({
                       max={15}
                       style={INPUT_STYLE}
                       value={draft.sampling_plan.margin_error}
-                      onChange={(e) => setDraft({ ...draft, sampling_plan: { ...draft.sampling_plan, margin_error: Math.max(1, Number(e.target.value)) } })}
+                      onChange={(e) => updateDraft({ ...draft, sampling_plan: { ...draft.sampling_plan, margin_error: Math.max(1, Number(e.target.value)) } })}
                     />
                   </div>
                 </div>
                 <div style={{ marginBottom: 10 }}>
                   <label style={LABEL_STYLE}>Phương pháp chọn mẫu</label>
-                  <input style={INPUT_STYLE} value={draft.sampling_plan.method} onChange={(e) => setDraft({ ...draft, sampling_plan: { ...draft.sampling_plan, method: e.target.value } })} />
+                  <input style={INPUT_STYLE} value={draft.sampling_plan.method} onChange={(e) => updateDraft({ ...draft, sampling_plan: { ...draft.sampling_plan, method: e.target.value } })} />
                 </div>
                 <div style={{ marginBottom: 12 }}>
                   <label style={LABEL_STYLE}>Kênh thu thập (Contact Method)</label>
-                  <input style={INPUT_STYLE} value={draft.sampling_plan.contact_method} onChange={(e) => setDraft({ ...draft, sampling_plan: { ...draft.sampling_plan, contact_method: e.target.value } })} />
+                  <input style={INPUT_STYLE} value={draft.sampling_plan.contact_method} onChange={(e) => updateDraft({ ...draft, sampling_plan: { ...draft.sampling_plan, contact_method: e.target.value } })} />
                 </div>
                 <button
                   onClick={() => saveDraft()}
@@ -988,7 +1221,7 @@ export default function ResearchPage({
 
               {/* Survey Builder */}
               <div style={CARD_STYLE}>
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 10 }}>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8, marginBottom: 10 }}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                     <ClipboardCheck size={18} color="#0f766e" />
                     <h2 style={{ margin: 0, fontSize: 16 }}>2.3. Thiết kế Bảng hỏi Sơ cấp (Ẩn danh)</h2>
@@ -1000,13 +1233,32 @@ export default function ResearchPage({
                     <Download size={13} /> Tải CSV mẫu
                   </a>
                 </div>
+                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 10, padding: '8px 10px', background: '#f0fdfa', border: '1px solid #ccfbf1', borderRadius: 8, alignItems: 'center' }}>
+                  <span style={{ fontSize: 11.5, color: '#115e59', fontWeight: 600, flex: 1, minWidth: 160 }}>
+                    Link thu phiếu online đã sẵn sàng cho dự án #{draft.id}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={copySurveyLink}
+                    style={{ display: 'inline-flex', alignItems: 'center', gap: 5, padding: '6px 10px', borderRadius: 7, border: '1px solid #86efac', background: '#ecfdf5', color: '#065f46', fontWeight: 700, fontSize: 12, cursor: 'pointer' }}
+                  >
+                    <Copy size={12} /> Copy link khảo sát
+                  </button>
+                  <button
+                    type="button"
+                    onClick={openSurveyForm}
+                    style={{ display: 'inline-flex', alignItems: 'center', gap: 5, padding: '6px 10px', borderRadius: 7, border: '1px solid #cbd5e1', background: '#fff', color: '#0f172a', fontWeight: 600, fontSize: 12, cursor: 'pointer' }}
+                  >
+                    <ExternalLink size={12} /> Mở form online
+                  </button>
+                </div>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 7, marginBottom: 10 }}>
                   {(draft.survey_questions || []).map((q, i) => (
                     <div key={i} style={{ display: 'flex', gap: 8, alignItems: 'flex-start', padding: '8px 10px', borderRadius: 8, background: '#f8fafc', border: '1px solid #e2e8f0', fontSize: 12.5 }}>
                       <b style={{ color: '#0f766e' }}>Q{i + 1}.</b>
                       <span style={{ flex: 1 }}>{q}</span>
                       <button
-                        onClick={() => setDraft({ ...draft, survey_questions: draft.survey_questions.filter((_, idx) => idx !== i) })}
+                        onClick={() => updateDraft({ ...draft, survey_questions: draft.survey_questions.filter((_, idx) => idx !== i) })}
                         style={{ border: 'none', background: 'transparent', color: '#94a3b8', cursor: 'pointer' }}
                       >
                         <Trash2 size={13} />
@@ -1024,7 +1276,7 @@ export default function ResearchPage({
                   <button
                     onClick={() => {
                       if (!newQuestion.trim()) return;
-                      setDraft({ ...draft, survey_questions: [...(draft.survey_questions || []), newQuestion.trim()] });
+                      updateDraft({ ...draft, survey_questions: [...(draft.survey_questions || []), newQuestion.trim()] });
                       setNewQuestion('');
                     }}
                     style={{ padding: '0 14px', borderRadius: 8, border: '1px solid #cbd5e1', background: '#fff', fontWeight: 600, cursor: 'pointer' }}
@@ -1032,11 +1284,11 @@ export default function ResearchPage({
                     + Thêm
                   </button>
                 </div>
-                <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
                   <button onClick={() => saveDraft()} style={{ padding: '8px 14px', borderRadius: 8, border: 'none', background: '#0f766e', color: '#fff', fontWeight: 700, cursor: 'pointer' }}>
                     Lưu bảng hỏi
                   </button>
-                  <button onClick={() => setStep(3)} style={{ display: 'inline-flex', alignItems: 'center', gap: 6, padding: '8px 14px', borderRadius: 8, border: '1px solid #cbd5e1', background: '#fff', fontWeight: 600, cursor: 'pointer' }}>
+                  <button onClick={() => goStep(3)} style={{ display: 'inline-flex', alignItems: 'center', gap: 6, padding: '8px 14px', borderRadius: 8, border: '1px solid #cbd5e1', background: '#fff', fontWeight: 600, cursor: 'pointer' }}>
                     Sang Bước 3 <ArrowRight size={14} />
                   </button>
                 </div>
@@ -1122,21 +1374,17 @@ export default function ResearchPage({
                   </button>
                   <button
                     type="button"
-                    onClick={() => {
-                      const url = `${window.location.origin}/survey/${draft.id}`;
-                      navigator.clipboard?.writeText(url).catch(() => {});
-                      flash('ok', `Đã copy link khảo sát công khai: ${url}`);
-                    }}
-                    style={{ padding: '7px 12px', borderRadius: 8, border: '1px solid #86efac', background: '#ecfdf5', color: '#065f46', fontWeight: 700, fontSize: 12.5, cursor: 'pointer' }}
+                    onClick={copySurveyLink}
+                    style={{ display: 'inline-flex', alignItems: 'center', gap: 5, padding: '7px 12px', borderRadius: 8, border: '1px solid #86efac', background: '#ecfdf5', color: '#065f46', fontWeight: 700, fontSize: 12.5, cursor: 'pointer' }}
                   >
-                    Copy link khảo sát
+                    <Copy size={13} /> Copy link khảo sát
                   </button>
                   <button
                     type="button"
-                    onClick={() => window.open(`/survey/${draft.id}`, '_blank', 'noopener')}
-                    style={{ padding: '7px 12px', borderRadius: 8, border: '1px solid #cbd5e1', background: '#fff', color: '#0f172a', fontWeight: 600, fontSize: 12.5, cursor: 'pointer' }}
+                    onClick={openSurveyForm}
+                    style={{ display: 'inline-flex', alignItems: 'center', gap: 5, padding: '7px 12px', borderRadius: 8, border: '1px solid #cbd5e1', background: '#fff', color: '#0f172a', fontWeight: 600, fontSize: 12.5, cursor: 'pointer' }}
                   >
-                    Mở form online
+                    <ExternalLink size={13} /> Mở form online
                   </button>
                   <button
                     disabled={busy === 'demo'}
@@ -1156,9 +1404,40 @@ export default function ResearchPage({
                 </div>
               </div>
 
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12, color: '#065f46', background: '#ecfdf5', padding: '8px 12px', borderRadius: 8, marginBottom: 14 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12, color: '#065f46', background: '#ecfdf5', padding: '8px 12px', borderRadius: 8, marginBottom: 12 }}>
                 <ShieldCheck size={15} />
-                <span><b>Cam kết Đạo đức &amp; Quyền riêng tư (Kotler tr.147–148):</b> chỉ lưu mã phiếu ẩn danh (<code className="chat-code">respondent_code</code>), tuyệt đối không lưu họ tên, SĐT hay CCCD người trả lời.</span>
+                <span><b>Cam kết Đạo đức &amp; Quyền riêng tư:</b> chỉ lưu mã phiếu ẩn danh (<code className="chat-code">respondent_code</code>), tuyệt đối không lưu họ tên, SĐT hay CCCD người trả lời.</span>
+              </div>
+
+              {/* Survey Progress Bar vs Cochran Target */}
+              <div style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: 10, padding: '10px 14px', marginBottom: 14 }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 12.5, marginBottom: 6, flexWrap: 'wrap', gap: 6 }}>
+                  <span>
+                    <b>Tiến độ thu thập so với cỡ mẫu Cochran:</b>{' '}
+                    <span style={{ color: surveyTotal >= sampleSize ? '#15803d' : '#6d28d9', fontWeight: 800 }}>
+                      {surveyTotal} / {fmt(sampleSize)} phiếu ({surveyPctText}%)
+                    </span>
+                  </span>
+                  <span style={{ fontSize: 11.5, color: '#64748b', fontWeight: 600 }}>
+                    {surveyTotal >= sampleSize
+                      ? '✓ Đã đạt cỡ mẫu mục tiêu'
+                      : `Còn thiếu ${fmt(surveyRemaining)} phiếu để đạt sai số ±${draft.sampling_plan.margin_error}%`}
+                  </span>
+                </div>
+                <div style={{ height: 9, borderRadius: 999, background: '#e2e8f0', overflow: 'hidden' }}>
+                  <div
+                    style={{
+                      width: `${surveyPctNum}%`,
+                      height: '100%',
+                      borderRadius: 999,
+                      background:
+                        surveyTotal >= sampleSize
+                          ? 'linear-gradient(90deg,#16a34a,#14532d)'
+                          : 'linear-gradient(90deg,#7c3aed,#0f766e)',
+                      transition: 'width 0.3s ease',
+                    }}
+                  />
+                </div>
               </div>
 
               {!survey || survey.total === 0 ? (
@@ -1217,8 +1496,8 @@ export default function ResearchPage({
                   </div>
                 </>
               )}
-              <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 14 }}>
-                <button onClick={() => setStep(4)} style={{ display: 'inline-flex', alignItems: 'center', gap: 6, padding: '9px 16px', borderRadius: 8, border: 'none', background: '#14532d', color: '#fff', fontWeight: 700, cursor: 'pointer' }}>
+              <div className="no-print" style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 14 }}>
+                <button onClick={() => goStep(4)} style={{ display: 'inline-flex', alignItems: 'center', gap: 6, padding: '9px 16px', borderRadius: 8, border: 'none', background: '#14532d', color: '#fff', fontWeight: 700, cursor: 'pointer' }}>
                   Sang Bước 4: Tổng hợp Báo cáo <ArrowRight size={14} />
                 </button>
               </div>
@@ -1235,7 +1514,7 @@ export default function ResearchPage({
                   <FileText size={18} color="#14532d" />
                   <h2 style={{ margin: 0, fontSize: 16 }}>Bước 4: Báo cáo Nghiên cứu &amp; Khuyến nghị STP / 4Ps</h2>
                 </div>
-                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                <div className="no-print" style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                   <button
                     disabled={busy === 'report'}
                     onClick={generateReport}
@@ -1245,6 +1524,13 @@ export default function ResearchPage({
                   </button>
                   {draft.report_markdown && (
                     <>
+                      <button
+                        type="button"
+                        onClick={copyMarkdown}
+                        style={{ display: 'inline-flex', alignItems: 'center', gap: 5, padding: '8px 12px', borderRadius: 8, border: `1px solid ${copiedMd ? '#86efac' : '#cbd5e1'}`, background: copiedMd ? '#ecfdf5' : '#fff', color: copiedMd ? '#065f46' : '#0f172a', fontSize: 12.5, fontWeight: 600, cursor: 'pointer' }}
+                      >
+                        {copiedMd ? <Check size={13} /> : <Copy size={13} />} {copiedMd ? 'Đã copy' : 'Copy Markdown'}
+                      </button>
                       <button onClick={downloadMarkdown} style={{ display: 'inline-flex', alignItems: 'center', gap: 5, padding: '8px 12px', borderRadius: 8, border: '1px solid #cbd5e1', background: '#fff', fontSize: 12.5, fontWeight: 600, cursor: 'pointer' }}>
                         <Download size={13} /> Tải .md
                       </button>
@@ -1293,6 +1579,24 @@ export default function ResearchPage({
                       <b style={{ color: '#14532d' }}>{w.mpi}đ</b>
                     </div>
                   ))}
+                  {onSendToMarketing && top4Ids.length > 0 && (
+                    <div className="no-print" style={{ display: 'flex', gap: 7, marginTop: 10, flexWrap: 'wrap' }}>
+                      <button
+                        type="button"
+                        onClick={() => onSendToMarketing('compare', top4Ids)}
+                        style={{ flex: 1, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 5, padding: '8px 10px', borderRadius: 8, border: '1px solid #cbd5e1', background: '#f8fafc', color: '#0f172a', fontWeight: 700, fontSize: 12, cursor: 'pointer' }}
+                      >
+                        <Scale size={13} /> So sánh Top 4
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onSendToMarketing('campaign', top6Ids)}
+                        style={{ flex: 1, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 5, padding: '8px 10px', borderRadius: 8, border: '1px solid #99f6e4', background: '#f0fdfa', color: '#0f766e', fontWeight: 700, fontSize: 12, cursor: 'pointer' }}
+                      >
+                        <Megaphone size={13} /> Gửi Top 6 Ads
+                      </button>
+                    </div>
+                  )}
                 </div>
               )}
               {survey && survey.by_ward.length > 0 && (
