@@ -47,6 +47,7 @@ services:
       WEMAP_TOKEN: ${WEMAP_TOKEN:-}
       LLM_PROVIDER: ${LLM_PROVIDER:-}
       AWS_REGION: ${AWS_REGION:-ap-southeast-1}
+      BEDROCK_USE_IAM: ${BEDROCK_USE_IAM:-false}
       BEDROCK_API_KEY: ${BEDROCK_API_KEY:-}
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}

@@ -149,6 +149,28 @@ resource "aws_iam_role_policy" "s3_read" {
   })
 }
 
+resource "aws_iam_role_policy" "bedrock" {
+  name = "${var.project_name}-bedrock-invoke"
+  role = aws_iam_role.ec2.id
+
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Effect = "Allow"
+        Action = [
+          "bedrock:InvokeModel",
+          "bedrock:InvokeModelWithResponseStream"
+        ]
+        Resource = [
+          "arn:aws:bedrock:*::foundation-model/*",
+          "arn:aws:bedrock:*:*:inference-profile/*"
+        ]
+      }
+    ]
+  })
+}
+
 resource "aws_iam_instance_profile" "ec2" {
   name = "${var.project_name}-profile-${random_id.suffix.hex}"
   role = aws_iam_role.ec2.name

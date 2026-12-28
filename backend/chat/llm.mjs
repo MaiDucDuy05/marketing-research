@@ -1,12 +1,13 @@
 import { buildSystemPrompt } from './systemPrompt.mjs';
 import { TOOL_DECLARATIONS, executeTool } from './tools.mjs';
+import { bedrockConverse, isBedrockEnabled } from './bedrockClient.mjs';
 
 export function getLlmStatus() {
   const pref = (process.env.LLM_PROVIDER || '').toLowerCase();
-  if ((pref === 'bedrock' || !pref) && process.env.BEDROCK_API_KEY) {
+  if ((pref === 'bedrock' || !pref) && isBedrockEnabled()) {
     return {
       mode: 'bedrock',
-      model: process.env.LLM_MODEL || 'global.anthropic.claude-sonnet-4-6',
+      model: process.env.LLM_MODEL || 'apac.amazon.nova-pro-v1:0',
     };
   }
   if ((pref === 'gemini' || !pref) && process.env.GEMINI_API_KEY) {
@@ -602,10 +603,8 @@ async function runLocalCopilot(messages, mapState, pool, isInternalAuthed = fals
 }
 
 async function runBedrock(messages, mapState, pool, isInternalAuthed = false) {
-  const apiKey = process.env.BEDROCK_API_KEY;
   const region = process.env.AWS_REGION || 'ap-southeast-1';
-  const model = process.env.LLM_MODEL || 'global.anthropic.claude-sonnet-4-6';
-  const url = `https://bedrock-runtime.${region}.amazonaws.com/model/${encodeURIComponent(model)}/converse`;
+  const model = process.env.LLM_MODEL || 'apac.amazon.nova-pro-v1:0';
 
   const bedrockMessages = messages.slice(-12).map((m) => ({
     role: m.role === 'assistant' ? 'assistant' : 'user',
@@ -631,27 +630,17 @@ async function runBedrock(messages, mapState, pool, isInternalAuthed = false) {
   let finalReply = '';
 
   for (let step = 0; step < 6; step++) {
-    const resp = await fetch(url, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${apiKey}`,
-      },
-      body: JSON.stringify({
+    const data = await bedrockConverse({
+      region,
+      model,
+      timeoutMs: 45000,
+      payload: {
         system: [{ text: buildSystemPrompt(mapState) }],
         messages: bedrockMessages,
         toolConfig,
         inferenceConfig: { maxTokens: 1800, temperature: 0.25 },
-      }),
-      signal: AbortSignal.timeout(45000),
+      },
     });
-
-    if (!resp.ok) {
-      const errTxt = await resp.text();
-      throw new Error(`Bedrock HTTP ${resp.status}: ${errTxt.slice(0, 260)}`);
-    }
-
-    const data = await resp.json();
     const assistantMsg = data.output?.message;
     const contentBlocks = assistantMsg?.content || [];
     const toolUses = contentBlocks.filter((b) => b.toolUse);

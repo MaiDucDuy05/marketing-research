@@ -2,6 +2,8 @@
 // Smart domain inference from project title + REAL PostGIS PoI competitor keyword filtering
 // + demographic-specific demand weighting + Secondary Data 4-criteria audit + Primary Survey CSV + STP/4Ps report.
 
+import { bedrockConverse, isBedrockEnabled } from './chat/bedrockClient.mjs';
+
 const DEFAULT_WEIGHTS_BY_GOAL = {
   new_store: { pop: 35, rwi: 35, gap: 20, road: 10 },
   pricing: { pop: 20, rwi: 50, gap: 15, road: 15 },
@@ -624,26 +626,22 @@ function buildLocalReportMarkdown({ project, ranking, survey, internalSummary })
 }
 
 async function synthesizeWithBedrock({ project, ranking, survey, internalSummary }) {
-  const apiKey = process.env.BEDROCK_API_KEY;
-  if (!apiKey) return null;
+  if (!isBedrockEnabled()) return null;
   const region = process.env.AWS_REGION || 'ap-southeast-1';
   const model = process.env.LLM_MODEL || 'apac.amazon.nova-pro-v1:0';
-  const url = `https://bedrock-runtime.${region}.amazonaws.com/model/${encodeURIComponent(model)}/converse`;
 
-  const resp = await fetch(url, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
-    body: JSON.stringify({
+  const data = await bedrockConverse({
+    region,
+    model,
+    timeoutMs: 40000,
+    payload: {
       system: [{
         text: 'Bạn là chuyên gia Nghiên cứu Thị trường chuẩn Kotler & Armstrong (17e), Chương 4. Viết báo cáo tiếng Việt Markdown 5 mục rõ ràng CHỈ dùng số liệu thật từ JSON (kể cả danh sách đối thủ thật sample_competitors). Tuyệt đối không bịa số hay %. Dùng dấu chấm ngăn cách hàng nghìn kiểu Việt Nam.',
       }],
       messages: [{ role: 'user', content: [{ text: JSON.stringify({ project, ranking, survey, internalSummary }) }] }],
       inferenceConfig: { maxTokens: 2000, temperature: 0.25 },
-    }),
-    signal: AbortSignal.timeout(40000),
+    },
   });
-  if (!resp.ok) throw new Error(`Bedrock HTTP ${resp.status}`);
-  const data = await resp.json();
   const text = (data.output?.message?.content || [])
     .filter((b) => typeof b.text === 'string')
     .map((b) => b.text.replace(/<thinking>[\s\S]*?<\/thinking>\s*/gi, '').trim())
