@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import {
   Box,
   Compass,
+  Crosshair,
   Maximize2,
   PanelLeftOpen,
   Store,
@@ -383,6 +384,15 @@ export default function MapView({
   const [panel3DOpen, setPanel3DOpen] = useState(true);
   const [internalStoresGeo, setInternalStoresGeo] = useState<any>(null);
   const [showInternalStores, setShowInternalStores] = useState(true);
+  const [tradeMode, setTradeMode] = useState(false);
+  const [tradeRadius, setTradeRadius] = useState(3);
+  const [tradePoiCat, setTradePoiCat] = useState('all');
+  const [tradeCenter, setTradeCenter] = useState<{ lng: number; lat: number } | null>(null);
+  const [tradeLoading, setTradeLoading] = useState(false);
+  const [tradeData, setTradeData] = useState<any>(null);
+  const [pinnedSiteA, setPinnedSiteA] = useState<any>(null);
+  const tradeModeRef = useRef(tradeMode);
+  tradeModeRef.current = tradeMode;
 
   const layersRef = useRef(layers);
   layersRef.current = layers;
@@ -1313,7 +1323,13 @@ export default function MapView({
       }
 
       // Click handlers
+      map.on('click', (e: any) => {
+        if (!tradeModeRef.current) return;
+        setTradeCenter({ lng: Number(e.lngLat.lng.toFixed(5)), lat: Number(e.lngLat.lat.toFixed(5)) });
+      });
+
       map.on('click', 'layer-companies-clusters', (e: any) => {
+        if (tradeModeRef.current) return;
         const feat = e.features?.[0];
         if (!feat) return;
         const clusterId = feat.properties.cluster_id;
@@ -1419,7 +1435,7 @@ export default function MapView({
         const hits = map.queryRenderedFeatures(e.point, {
           layers: ['layer-companies-point', 'layer-companies-clusters', 'layer-pois-circle'],
         });
-        if (hits.length > 0) return;
+        if (hits.length > 0 || tradeModeRef.current) return;
         const f = e.features?.[0];
         if (!f) return;
         const p = f.properties;
@@ -1448,7 +1464,7 @@ export default function MapView({
         const hits = map.queryRenderedFeatures(e.point, {
           layers: ['layer-companies-point', 'layer-companies-clusters', 'layer-pois-circle'],
         });
-        if (hits.length > 0) return;
+        if (hits.length > 0 || tradeModeRef.current) return;
         const f = e.features?.[0];
         if (!f) return;
         const p = f.properties;
@@ -1485,7 +1501,7 @@ export default function MapView({
             'layer-buildings-3d',
           ],
         });
-        if (hits.length > 0) return;
+        if (hits.length > 0 || tradeModeRef.current) return;
         const f = e.features?.[0];
         if (!f) return;
         const p = f.properties;
@@ -1518,7 +1534,7 @@ export default function MapView({
         const hits = map.queryRenderedFeatures(e.point, {
           layers: ['layer-companies-point', 'layer-companies-clusters', 'layer-pois-circle'],
         });
-        if (hits.length > 0) return;
+        if (hits.length > 0 || tradeModeRef.current) return;
         const f = e.features?.[0];
         if (!f) return;
         const p = f.properties;
@@ -1555,7 +1571,7 @@ export default function MapView({
         const hits = map.queryRenderedFeatures(e.point, {
           layers: ['layer-companies-point', 'layer-companies-clusters', 'layer-pois-circle', 'layer-landuse-fill'],
         });
-        if (hits.length > 0) return;
+        if (hits.length > 0 || tradeModeRef.current) return;
         const f = e.features?.[0];
         if (!f) return;
         const p = f.properties;
@@ -1581,7 +1597,7 @@ export default function MapView({
         const hits = map.queryRenderedFeatures(e.point, {
           layers: ['layer-companies-point', 'layer-companies-clusters', 'layer-pois-circle', 'layer-landuse-fill'],
         });
-        if (hits.length > 0) return;
+        if (hits.length > 0 || tradeModeRef.current) return;
         const f = e.features?.[0];
         if (!f) return;
         const p = f.properties;
@@ -2033,6 +2049,93 @@ export default function MapView({
     if (map.getLayer('layer-internal-stores-label')) map.setLayoutProperty('layer-internal-stores-label', 'visibility', vis);
   }, [internalStoresGeo, showInternalStores, styleLoaded]);
 
+  // Interactive Trade Area Catchment (click anywhere on map + radius slider)
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !styleLoaded) return;
+    map.getCanvas().style.cursor = tradeMode ? 'crosshair' : '';
+  }, [tradeMode, styleLoaded]);
+
+  useEffect(() => {
+    if (!tradeCenter) return;
+    let cancelled = false;
+    setTradeLoading(true);
+    fetch(`${apiUrl}/api/tools/catchment`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        lng: tradeCenter.lng,
+        lat: tradeCenter.lat,
+        radius_km: tradeRadius,
+        poi_category: tradePoiCat,
+      }),
+    })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (!cancelled && d) setTradeData(d);
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (!cancelled) setTradeLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [apiUrl, tradeCenter, tradeRadius, tradePoiCat]);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !styleLoaded) return;
+    const feats: any[] = [];
+    if (pinnedSiteA?.geometry) {
+      feats.push({ type: 'Feature', properties: { slot: 'A', label: `Vị trí A (${pinnedSiteA.radius_km} km)` }, geometry: pinnedSiteA.geometry });
+      feats.push({ type: 'Feature', properties: { slot: 'pinA', label: 'A' }, geometry: { type: 'Point', coordinates: [pinnedSiteA.center.lng, pinnedSiteA.center.lat] } });
+    }
+    if (tradeData?.geometry) {
+      feats.push({ type: 'Feature', properties: { slot: 'B', label: `Đang xem (${tradeData.radius_km} km)` }, geometry: tradeData.geometry });
+      feats.push({ type: 'Feature', properties: { slot: 'pinB', label: pinnedSiteA ? 'B' : 'Tâm' }, geometry: { type: 'Point', coordinates: [tradeData.center.lng, tradeData.center.lat] } });
+    }
+    const fc = { type: 'FeatureCollection', features: feats };
+    if (!map.getSource('nb-trade-area')) {
+      map.addSource('nb-trade-area', { type: 'geojson', data: fc });
+      map.addLayer({
+        id: 'layer-trade-fill',
+        type: 'fill',
+        source: 'nb-trade-area',
+        filter: ['in', ['get', 'slot'], ['literal', ['A', 'B']]],
+        paint: {
+          'fill-color': ['match', ['get', 'slot'], 'A', '#2563eb', '#059669'],
+          'fill-opacity': 0.16,
+        },
+      });
+      map.addLayer({
+        id: 'layer-trade-line',
+        type: 'line',
+        source: 'nb-trade-area',
+        filter: ['in', ['get', 'slot'], ['literal', ['A', 'B']]],
+        paint: {
+          'line-color': ['match', ['get', 'slot'], 'A', '#1d4ed8', '#047857'],
+          'line-width': 2.5,
+          'line-dasharray': [2, 1.5],
+        },
+      });
+      map.addLayer({
+        id: 'layer-trade-pins',
+        type: 'circle',
+        source: 'nb-trade-area',
+        filter: ['in', ['get', 'slot'], ['literal', ['pinA', 'pinB']]],
+        paint: {
+          'circle-radius': 8,
+          'circle-color': ['match', ['get', 'slot'], 'pinA', '#1d4ed8', '#047857'],
+          'circle-stroke-width': 2.5,
+          'circle-stroke-color': '#ffffff',
+        },
+      });
+    } else {
+      map.getSource('nb-trade-area').setData(fc);
+    }
+  }, [tradeData, pinnedSiteA, styleLoaded]);
+
   // Reset view to full province
   useEffect(() => {
     if (!resetSignal) return;
@@ -2160,6 +2263,24 @@ export default function MapView({
             <Store size={12} /> CH nội bộ ({internalStoresGeo.features.length})
           </button>
         )}
+        <button
+          className={`hud-btn ${tradeMode ? 'active' : ''}`}
+          style={{
+            background: tradeMode ? '#14532d' : 'rgba(255,255,255,0.94)',
+            color: tradeMode ? '#ffffff' : '#14532d',
+            border: '1px solid #86efac',
+            borderRadius: 999,
+            padding: '5px 10px',
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: 5,
+            fontWeight: 700,
+          }}
+          onClick={() => setTradeMode((m) => !m)}
+          title="Nhấn bất kỳ vị trí nào trên bản đồ để tính bán kính dân số & đối thủ"
+        >
+          <Crosshair size={12} /> {tradeMode ? 'Đang chọn tâm...' : 'Khoanh vùng'}
+        </button>
       </div>
 
       {/* Top-Right HUD: Basemap Switcher + 2D/3D Toggle */}
@@ -2334,6 +2455,134 @@ export default function MapView({
             <Compass size={14} color="#2563eb" /> 3D
           </button>
         ))}
+
+      {/* Interactive Trade Area Floating Card */}
+      {(tradeMode || tradeData || pinnedSiteA) && (
+        <div className="trade-panel">
+          <div className="trade-head">
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontWeight: 800, fontSize: 12.5, color: '#14532d' }}>
+              <Crosshair size={14} /> Phân tích vùng bán kính
+            </div>
+            <button
+              className="expand-btn"
+              onClick={() => {
+                setTradeMode(false);
+                setTradeCenter(null);
+                setTradeData(null);
+                setPinnedSiteA(null);
+              }}
+              title="Đóng công cụ khoanh vùng"
+            >
+              <X size={13} />
+            </button>
+          </div>
+
+          <div className="trade-controls">
+            <div className="trade-pills">
+              {[1, 2, 3, 5, 7].map((km) => (
+                <button
+                  key={km}
+                  type="button"
+                  className={`trade-pill ${tradeRadius === km ? 'active' : ''}`}
+                  onClick={() => setTradeRadius(km)}
+                >
+                  {km} km
+                </button>
+              ))}
+            </div>
+            <select
+              className="id-select"
+              style={{ width: '100%', padding: '5px 8px', fontSize: 11.5 }}
+              value={tradePoiCat}
+              onChange={(e) => setTradePoiCat(e.target.value)}
+            >
+              <option value="all">Tất cả nhóm PoI</option>
+              <option value="Ẩm thực / F&B">Ẩm thực / F&amp;B</option>
+              <option value="Bán lẻ / Cửa hàng">Bán lẻ / Cửa hàng</option>
+              <option value="Y tế">Y tế</option>
+              <option value="Giáo dục">Giáo dục</option>
+              <option value="Du lịch / Lưu trú">Du lịch / Lưu trú</option>
+              <option value="Tài chính / Ngân hàng">Tài chính / Ngân hàng</option>
+            </select>
+          </div>
+
+          {!tradeData && !tradeLoading && (
+            <div style={{ fontSize: 11.5, color: '#64748b', lineHeight: 1.45 }}>
+              Click bất kỳ ngã tư / khu dân cư nào trên bản đồ WeMap để ước tính dân số, đối thủ PoI, sức mua RWI và so sánh vị trí A vs B.
+            </div>
+          )}
+          {tradeLoading && (
+            <div style={{ fontSize: 11.5, color: '#0f766e', fontWeight: 600 }}>Đang truy vấn PostGIS...</div>
+          )}
+
+          {tradeData && (
+            <div className="trade-body">
+              <div className="trade-kpis">
+                <div><span>Dân số</span><b>{Number(tradeData.population_estimate || 0).toLocaleString('vi-VN')}</b></div>
+                <div><span>PoI / Đối thủ</span><b>{tradePoiCat !== 'all' ? tradeData.pois?.competitor_pois : tradeData.pois?.total_pois}</b></div>
+                <div><span>Bão hòa /10k</span><b>{tradeData.saturation_per_10k}</b></div>
+                <div><span>RWI TB</span><b>{tradeData.avg_rwi ?? '—'}</b></div>
+                <div><span>Digital</span><b>{tradeData.avg_digital ?? '—'}đ</b></div>
+                <div><span>DN / BTS</span><b>{tradeData.companies} / {tradeData.infrastructure?.cell_towers}</b></div>
+              </div>
+              <div style={{ fontSize: 11, color: '#475569', display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: 4 }}>
+                <span>Trẻ 0–4: <b>{Number(tradeData.demographics?.children_0_4 || 0).toLocaleString('vi-VN')}</b></span>
+                <span>TN 15–24: <b>{Number(tradeData.demographics?.youth_15_24 || 0).toLocaleString('vi-VN')}</b></span>
+                <span>Nữ 15–49: <b>{Number(tradeData.demographics?.women_15_49 || 0).toLocaleString('vi-VN')}</b></span>
+              </div>
+              {tradeData.buildings && (
+                <div style={{ fontSize: 11, color: '#64748b' }}>
+                  Tòa nhà trong vùng: <b>{Number(tradeData.buildings.buildings_in_zone || 0).toLocaleString('vi-VN')}</b>
+                </div>
+              )}
+
+              <div style={{ display: 'flex', gap: 6, marginTop: 4 }}>
+                <button
+                  type="button"
+                  className="btn-chip"
+                  style={{ flex: 1, background: '#eff6ff', color: '#1d4ed8', borderColor: '#bfdbfe' }}
+                  onClick={() => setPinnedSiteA(tradeData)}
+                >
+                  {pinnedSiteA ? 'Cập nhật Vị trí A' : 'Ghim làm Vị trí A'}
+                </button>
+                {pinnedSiteA && (
+                  <button type="button" className="btn-chip" onClick={() => setPinnedSiteA(null)}>
+                    Xóa A
+                  </button>
+                )}
+              </div>
+
+              {pinnedSiteA && (
+                <div className="trade-compare">
+                  <div className="trade-cmp-row head">
+                    <span>Chỉ số</span><span>Vị trí A</span><span>Đang xem</span>
+                  </div>
+                  <div className="trade-cmp-row">
+                    <span>Dân số</span>
+                    <b>{Number(pinnedSiteA.population_estimate).toLocaleString('vi-VN')}</b>
+                    <b>{Number(tradeData.population_estimate).toLocaleString('vi-VN')}</b>
+                  </div>
+                  <div className="trade-cmp-row">
+                    <span>RWI TB</span>
+                    <b>{pinnedSiteA.avg_rwi ?? '—'}</b>
+                    <b>{tradeData.avg_rwi ?? '—'}</b>
+                  </div>
+                  <div className="trade-cmp-row">
+                    <span>Bão hòa /10k</span>
+                    <b>{pinnedSiteA.saturation_per_10k}</b>
+                    <b>{tradeData.saturation_per_10k}</b>
+                  </div>
+                  <div className="trade-cmp-row">
+                    <span>Digital</span>
+                    <b>{pinnedSiteA.avg_digital ?? '—'}</b>
+                    <b>{tradeData.avg_digital ?? '—'}</b>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Bottom-Right Compact Gradient Legend */}
       {(layers.population || layers.rwiPoints) && (
