@@ -848,4 +848,135 @@ export function registerInternalRoutes(app, pool, requireAuth) {
       res.status(500).json({ error: err.message });
     }
   });
+
+  // Detailed records for drill-down tabs (stores P&L, sales ledger, inventory, CRM)
+  app.get('/api/internal/details', async (_req, res) => {
+    try {
+      const [storesRes, salesRes, invRes, custRes] = await Promise.all([
+        pool.query(`
+          SELECT
+            s.id,
+            s.store_code,
+            s.name,
+            s.address,
+            s.channel,
+            s.area_m2::double precision AS area_m2,
+            s.monthly_rent::double precision AS monthly_rent,
+            TO_CHAR(s.opened_at, 'YYYY-MM-DD') AS opened_at,
+            s.ward_osm_id,
+            COALESCE(w.name, s.ward_name_raw) AS ward_name,
+            wd.rwi_mean,
+            COALESCE(sl.orders_count, 0)::int AS orders_count,
+            COALESCE(sl.months_count, 0)::int AS months_count,
+            COALESCE(sl.revenue, 0)::double precision AS revenue,
+            COALESCE(sl.cogs, 0)::double precision AS cogs,
+            COALESCE(sl.marketing_cost, 0)::double precision AS marketing_cost,
+            COALESCE(sl.operating_cost, 0)::double precision AS operating_cost,
+            COALESCE(sl.gross_profit, 0)::double precision AS gross_profit,
+            COALESCE(sl.net_profit, 0)::double precision AS net_profit,
+            COALESCE(iv.stock_qty, 0)::int AS stock_qty,
+            COALESCE(iv.stock_value, 0)::double precision AS stock_value,
+            COALESCE(iv.stockout_days, 0)::int AS stockout_days,
+            COALESCE(cu.customer_count, 0)::int AS customer_count
+          FROM internal_stores s
+          LEFT JOIN wards w ON w.osm_id = s.ward_osm_id
+          LEFT JOIN ward_demographics wd ON wd.ward_osm_id = s.ward_osm_id
+          LEFT JOIN (
+            SELECT store_id,
+                   COUNT(DISTINCT period_month)::int AS months_count,
+                   SUM(orders_count)::int AS orders_count,
+                   SUM(revenue) AS revenue,
+                   SUM(cogs) AS cogs,
+                   SUM(marketing_cost) AS marketing_cost,
+                   SUM(operating_cost) AS operating_cost,
+                   SUM(revenue - cogs) AS gross_profit,
+                   SUM(revenue - cogs - marketing_cost - operating_cost) AS net_profit
+            FROM internal_sales_monthly
+            GROUP BY store_id
+          ) sl ON sl.store_id = s.id
+          LEFT JOIN (
+            SELECT store_id,
+                   SUM(stock_qty)::int AS stock_qty,
+                   SUM(stock_value) AS stock_value,
+                   SUM(stockout_days)::int AS stockout_days
+            FROM internal_inventory_monthly
+            GROUP BY store_id
+          ) iv ON iv.store_id = s.id
+          LEFT JOIN (
+            SELECT ward_osm_id, COUNT(*)::int AS customer_count
+            FROM internal_customers
+            WHERE ward_osm_id IS NOT NULL
+            GROUP BY ward_osm_id
+          ) cu ON cu.ward_osm_id = s.ward_osm_id
+          ORDER BY COALESCE(sl.revenue, 0) DESC, s.store_code ASC
+        `),
+        pool.query(`
+          SELECT
+            sm.id,
+            TO_CHAR(sm.period_month, 'YYYY-MM') AS month,
+            sm.store_code,
+            COALESCE(s.name, sm.store_code, 'Chưa rõ') AS store_name,
+            sm.ward_osm_id,
+            COALESCE(w.name, sm.ward_name_raw) AS ward_name,
+            sm.product_category AS category,
+            sm.orders_count::int AS orders_count,
+            sm.revenue::double precision AS revenue,
+            sm.cogs::double precision AS cogs,
+            sm.marketing_cost::double precision AS marketing_cost,
+            sm.operating_cost::double precision AS operating_cost,
+            (sm.revenue - sm.cogs)::double precision AS gross_profit,
+            (sm.revenue - sm.cogs - sm.marketing_cost - sm.operating_cost)::double precision AS net_profit
+          FROM internal_sales_monthly sm
+          LEFT JOIN internal_stores s ON s.id = sm.store_id
+          LEFT JOIN wards w ON w.osm_id = sm.ward_osm_id
+          ORDER BY sm.period_month DESC, sm.revenue DESC
+          LIMIT 1000
+        `),
+        pool.query(`
+          SELECT
+            i.id,
+            TO_CHAR(i.period_month, 'YYYY-MM') AS month,
+            i.store_code,
+            COALESCE(s.name, i.store_code, 'Chưa rõ') AS store_name,
+            i.ward_osm_id,
+            w.name AS ward_name,
+            i.product_category AS category,
+            i.stock_qty::int AS stock_qty,
+            i.stock_value::double precision AS stock_value,
+            i.stockout_days::int AS stockout_days
+          FROM internal_inventory_monthly i
+          LEFT JOIN internal_stores s ON s.id = i.store_id
+          LEFT JOIN wards w ON w.osm_id = i.ward_osm_id
+          ORDER BY i.period_month DESC, i.stockout_days DESC, i.stock_value DESC
+          LIMIT 1000
+        `),
+        pool.query(`
+          SELECT
+            c.id,
+            c.customer_code,
+            COALESCE(c.segment, 'Khác') AS segment,
+            COALESCE(c.acquired_channel, 'Khác') AS acquired_channel,
+            TO_CHAR(c.first_order_at, 'YYYY-MM-DD') AS first_order_at,
+            TO_CHAR(c.last_order_at, 'YYYY-MM-DD') AS last_order_at,
+            c.total_orders::int AS total_orders,
+            c.total_spend::double precision AS total_spend,
+            c.ward_osm_id,
+            COALESCE(w.name, c.ward_name_raw) AS ward_name
+          FROM internal_customers c
+          LEFT JOIN wards w ON w.osm_id = c.ward_osm_id
+          ORDER BY c.total_spend DESC, c.total_orders DESC
+          LIMIT 1000
+        `),
+      ]);
+
+      res.json({
+        stores: storesRes.rows,
+        sales: salesRes.rows,
+        inventory: invRes.rows,
+        customers: custRes.rows,
+      });
+    } catch (err) {
+      res.status(500).json({ error: err.message });
+    }
+  });
 }
